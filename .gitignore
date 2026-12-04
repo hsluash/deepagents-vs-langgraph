@@ -1,0 +1,12 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+# Generated corpus is reproducible from the seed: `make corpus`
+data/corpus/
+# Keep committed benchmark results in results/ ; ignore scratch runs
+results/scratch/

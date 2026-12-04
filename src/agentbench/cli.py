@@ -1,0 +1,75 @@
+"""Command line interface: `agentbench corpus | tasks | run`."""
+
+import argparse
+import logging
+from collections.abc import Sequence
+from pathlib import Path
+
+from agentbench.agents import AGENTS
+from agentbench.corpus import load_companies, write_corpus
+from agentbench.llm import build_llm
+from agentbench.prompts import SYSTEM_PROMPT
+from agentbench.runner import run_benchmark
+from agentbench.settings import get_settings
+from agentbench.tasks import build_tasks, select_tasks
+from agentbench.tools import build_tools
+
+
+def _cmd_corpus(args: argparse.Namespace) -> int:
+    s = get_settings()
+    companies = write_corpus(s.corpus_dir, s.seed, s.doc_words)
+    print(f"Wrote {len(companies)} reports and facts.json to {s.corpus_dir}")
+    return 0
+
+
+def _cmd_tasks(args: argparse.Namespace) -> int:
+    tasks = build_tasks(load_companies(get_settings().corpus_dir))
+    for t in tasks:
+        print(f"{t.id} [{t.category}] {t.prompt}")
+        for c in t.checks:
+            print(f"    expects: {c.describe()}")
+    return 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    s = get_settings()
+    tasks = select_tasks(build_tasks(load_companies(s.corpus_dir)), args.task)
+    agent = AGENTS[args.agent](build_llm(s), build_tools(s.corpus_dir), SYSTEM_PROMPT)
+    out = Path(args.out) if args.out else s.results_dir / f"{args.agent}.jsonl"
+    results = run_benchmark(
+        agent,
+        args.agent,
+        s.llm_model,
+        tasks,
+        out,
+        max_steps=s.max_steps,
+        repeats=args.repeats,
+        resume=args.resume,
+    )
+    passed = sum(r.success for r in results)
+    print(f"{passed}/{len(results)} tasks passed. Results appended to {out}")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="agentbench", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("corpus", help="generate the synthetic reports").set_defaults(func=_cmd_corpus)
+    sub.add_parser("tasks", help="print the benchmark tasks").set_defaults(func=_cmd_tasks)
+
+    run = sub.add_parser("run", help="run one agent on the tasks")
+    run.add_argument("--agent", choices=sorted(AGENTS), required=True)
+    run.add_argument("--task", action="append", help="task id (repeatable); default: all")
+    run.add_argument("--repeats", type=int, default=1, help="runs per task")
+    run.add_argument("--out", help="JSONL output path (default: results/<agent>.jsonl)")
+    run.add_argument("--resume", action="store_true", help="skip runs already in the output file")
+    run.set_defaults(func=_cmd_run)
+
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

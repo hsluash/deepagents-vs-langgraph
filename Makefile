@@ -1,0 +1,24 @@
+.PHONY: install lint format test corpus tasks run-langgraph
+
+install:
+	pip install -e ".[dev]"
+
+lint:
+	ruff check .
+	ruff format --check .
+
+format:
+	ruff check --fix .
+	ruff format .
+
+test:
+	pytest
+
+corpus:
+	agentbench corpus
+
+tasks:
+	agentbench tasks
+
+run-langgraph:
+	agentbench run --agent langgraph --out results/langgraph.jsonl --resume
