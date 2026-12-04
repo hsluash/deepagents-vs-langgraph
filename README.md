@@ -12,8 +12,8 @@ and I report success rate, LLM calls, tokens, peak context size and latency.
 | Stage | Content | State |
 |---|---|---|
 | 1 | Shared benchmark, plain LangGraph agent (the control group) | **done** |
-| 2 | deepagents agent | next |
-| 3 | Run both, results table, traces, honest analysis | after stage 2 |
+| 2 | deepagents agent (same model, tools, prompt) | **done** |
+| 3 | Run both, results table, traces, honest analysis | next |
 
 Results are not in this README yet. They will be added in stage 3, generated from `results/*.jsonl`.
 
@@ -23,10 +23,11 @@ Results are not in this README yet. They will be added in stage 3, generated fro
 python -m venv .venv && source .venv/bin/activate
 make install                  # pip install -e ".[dev]"
 cp .env.example .env          # add GOOGLE_API_KEY (Google AI Studio)
-make test                     # 28 tests, no API key or network needed
+make test                     # 31 tests, no API key or network needed
 make corpus                   # generate the 16 reports (deterministic)
 make tasks                    # print the 10 tasks and their expected answers
-make run-langgraph            # run the plain LangGraph agent, results/langgraph.jsonl
+make run-langgraph            # plain LangGraph agent -> results/langgraph.jsonl
+make run-deepagents           # deepagents agent -> results/deepagents.jsonl
 ```
 
 Useful options: `agentbench run --agent langgraph --task T03 --repeats 3 --resume`.
@@ -37,6 +38,21 @@ requests a minute. Throttling adds waiting time, so use `0` on a paid key when c
 
 **Switching model provider:** the model is one config string, `AGENTBENCH_LLM_MODEL`, for example
 `openai:gpt-4.1` after `pip install -e ".[openai]"` and setting `OPENAI_API_KEY`. No code changes.
+
+## The two agents
+
+| | Plain LangGraph (control) | deepagents (treatment) |
+|---|---|---|
+| Model, tools, prompt, step limit | identical | identical |
+| Loop | explicit `StateGraph`: model, tools, repeat | `create_deep_agent` defaults |
+| Virtual filesystem | no | yes (`read_file`, `write_file`, ...) |
+| Sub-agents | no | yes (`task` tool) |
+| Context management | none | summarisation, eviction of very large tool results |
+
+The deepagents agent uses the library defaults and nothing else, so the result describes what a
+user gets from `create_deep_agent(model, tools, system_prompt)`. In the installed version
+(0.7.44) the default stack does **not** include a planning tool (`write_todos`), so this
+comparison tests filesystem, sub-agents and context management, not planning.
 
 ## The benchmark
 
@@ -98,8 +114,8 @@ src/agentbench/
   tasks.py         ten tasks with computed expected answers
   scoring.py       exact answer checking
   metrics.py       callback-based run metrics
-  agents/          langgraph_agent.py (stage 2 adds the deepagents agent)
+  agents/          langgraph_agent.py (baseline), deepagents_agent.py (treatment)
   runner.py        run, score, save JSONL, resume
   cli.py           agentbench corpus | tasks | run
-tests/             28 tests
+tests/             31 tests
 ```

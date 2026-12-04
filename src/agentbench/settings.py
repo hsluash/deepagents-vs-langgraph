@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="AGENTBENCH_", extra="ignore")
 
     # LLM (model-agnostic: any "<provider>:<model>" string LangChain understands)
-    llm_model: str = "google_genai:gemini-2.5-flash"
+    llm_model: str = "google_genai:gemini-3.5-flash-lite"
     temperature: float = 0.0
     max_retries: int = 6
     requests_per_second: float = 0.0  # 0 = no client-side throttling

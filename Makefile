@@ -1,4 +1,4 @@
-.PHONY: install lint format test corpus tasks run-langgraph
+.PHONY: install lint format test corpus tasks run-langgraph run-deepagents
 
 install:
 	pip install -e ".[dev]"
@@ -22,3 +22,6 @@ tasks:
 
 run-langgraph:
 	agentbench run --agent langgraph --out results/langgraph.jsonl --resume
+
+run-deepagents:
+	agentbench run --agent deepagents --out results/deepagents.jsonl --resume
