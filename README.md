@@ -13,9 +13,9 @@ and I report success rate, LLM calls, tokens, peak context size and latency.
 |---|---|---|
 | 1 | Shared benchmark, plain LangGraph agent (the control group) | **done** |
 | 2 | deepagents agent (same model, tools, prompt) | **done** |
-| 3 | Run both, results table, traces, honest analysis | next |
+| 3 | Run both, results table, traces, honest analysis | tooling **done**, runs and write-up pending |
 
-Results are not in this README yet. They will be added in stage 3, generated from `results/*.jsonl`.
+Results are generated into `results/RESULTS.md` by `make report`. The write-up below is added after both agents have been run.
 
 ## Quick start
 
@@ -23,12 +23,17 @@ Results are not in this README yet. They will be added in stage 3, generated fro
 python -m venv .venv && source .venv/bin/activate
 make install                  # pip install -e ".[dev]"
 cp .env.example .env          # add GOOGLE_API_KEY (Google AI Studio)
-make test                     # 31 tests, no API key or network needed
+make test                     # 37 tests, no API key or network needed
 make corpus                   # generate the 16 reports (deterministic)
 make tasks                    # print the 10 tasks and their expected answers
 make run-langgraph            # plain LangGraph agent -> results/langgraph.jsonl
 make run-deepagents           # deepagents agent -> results/deepagents.jsonl
+make report                   # comparison tables -> results/RESULTS.md
 ```
+
+**Fair comparison:** run both agents with the same model and the same `--repeats`. Delete old
+files in `results/` first, because `--resume` and `report` use whatever is saved there. `report`
+warns if the files mix models.
 
 Useful options: `agentbench run --agent langgraph --task T03 --repeats 3 --resume`.
 `--resume` skips runs already saved, so a run cut short by an API quota can be continued.
@@ -116,6 +121,7 @@ src/agentbench/
   metrics.py       callback-based run metrics
   agents/          langgraph_agent.py (baseline), deepagents_agent.py (treatment)
   runner.py        run, score, save JSONL, resume
-  cli.py           agentbench corpus | tasks | run
-tests/             31 tests
+  report.py        results tables, paired comparison, tool-call traces
+  cli.py           agentbench corpus | tasks | run | report
+tests/             37 tests
 ```

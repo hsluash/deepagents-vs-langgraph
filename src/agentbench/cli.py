@@ -9,6 +9,7 @@ from agentbench.agents import AGENTS
 from agentbench.corpus import load_companies, write_corpus
 from agentbench.llm import build_llm
 from agentbench.prompts import SYSTEM_PROMPT
+from agentbench.report import write_report
 from agentbench.runner import run_benchmark
 from agentbench.settings import get_settings
 from agentbench.tasks import build_tasks, select_tasks
@@ -51,6 +52,15 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    s = get_settings()
+    files = [Path(f) for f in args.files] or sorted(s.results_dir.glob("*.jsonl"))
+    out = Path(args.out)
+    write_report(files, out, args.trace_task)
+    print(f"Wrote {out} from {len(files)} result file(s)")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agentbench", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -65,6 +75,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--out", help="JSONL output path (default: results/<agent>.jsonl)")
     run.add_argument("--resume", action="store_true", help="skip runs already in the output file")
     run.set_defaults(func=_cmd_run)
+
+    rep = sub.add_parser("report", help="build the markdown comparison from result files")
+    rep.add_argument("files", nargs="*", help="JSONL files (default: results/*.jsonl)")
+    rep.add_argument("--out", default="results/RESULTS.md")
+    rep.add_argument("--trace-task", default="T09", help="task whose tool traces are shown")
+    rep.set_defaults(func=_cmd_report)
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

@@ -11,6 +11,8 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 from pydantic import BaseModel
 
+_MAX_TRACE = 300
+
 
 class RunMetrics(BaseCallbackHandler):
     """Counts LLM calls, tool calls and tokens for one agent run."""
@@ -21,6 +23,7 @@ class RunMetrics(BaseCallbackHandler):
         self.output_tokens = 0
         self.max_input_tokens = 0  # largest prompt sent in one call (peak context size)
         self.tool_counts: Counter[str] = Counter()
+        self.tool_sequence: list[str] = []  # ordered calls, for traces
 
     def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         self.llm_calls += 1
@@ -37,6 +40,8 @@ class RunMetrics(BaseCallbackHandler):
     def on_tool_start(self, serialized: dict[str, Any] | None, *args: Any, **kwargs: Any) -> None:
         name = kwargs.get("name") or (serialized or {}).get("name") or "unknown"
         self.tool_counts[name] += 1
+        if len(self.tool_sequence) < _MAX_TRACE:
+            self.tool_sequence.append(name)
 
     def snapshot(self, latency_s: float) -> "MetricsSnapshot":
         return MetricsSnapshot(
@@ -47,6 +52,7 @@ class RunMetrics(BaseCallbackHandler):
             max_input_tokens=self.max_input_tokens,
             latency_s=round(latency_s, 2),
             tools_used=dict(self.tool_counts),
+            tool_sequence=list(self.tool_sequence),
         )
 
 
@@ -58,6 +64,7 @@ class MetricsSnapshot(BaseModel):
     max_input_tokens: int
     latency_s: float
     tools_used: dict[str, int]
+    tool_sequence: list[str] = []
 
     @property
     def total_tokens(self) -> int:
