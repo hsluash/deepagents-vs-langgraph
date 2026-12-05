@@ -1,22 +1,143 @@
 # Agent harness comparison: plain LangGraph vs deepagents
 
-**Question:** does the `deepagents` harness (virtual filesystem, eviction of large tool results,
-sub-agents, planning, summarization, prompt caching) make an agent measurably better than a plain
-LangGraph tool-calling agent on long, multi-document tasks? And if so, where?
+**Question:** does the `deepagents` harness make an agent measurably better than a plain LangGraph
+tool-calling agent on multi-document research tasks? And if so, where and why?
 
-**Method:** both agents get the *same* LLM, the *same* tools, the *same* system prompt and the same
-step limit. Only the harness differs. Both run on the same 16 tasks with exact, computed answers,
-and I report success rate, LLM calls, tokens, peak context size and latency.
+**Method:** both agents get the *same* model (Claude Haiku 5.5), the *same* tools, the *same*
+system prompt and the same step limit. Only the harness differs. Answers are scored exactly by
+code against a synthetic corpus with known facts.
 
-## Status
+## Summary
 
-| Stage | Content | State |
+- **Small inputs: no benefit.** On 16 tasks with 3,000-word reports both agents scored 100%, and
+  deepagents used about 10% more tokens because of its larger system prompt. None of its
+  distinctive tools were used.
+- **Realistic inputs: a large benefit.** Once a single report is bigger than deepagents' eviction
+  limit (about 80,000 characters), deepagents saves it to its filesystem and searches it instead
+  of carrying it in the prompt. At the same 100% accuracy, its peak prompt was **4× smaller on
+  one sector and 17× smaller across all 16 companies**, and its estimated cost **20× and 66×
+  lower**.
+- **Not every feature helped.** Haiku 5.5 never used sub-agents (even when the prompt invited
+  delegation) or the planning tool. deepagents also makes more model calls and is slower on
+  medium tasks.
+
+| Task (16,000-word reports) | Agent | Passed | Peak prompt (tokens) | Est. cost per run | Latency |
+|---|---|---|---|---|---|
+| T06: one sector, 6 reports | LangGraph | 2/2 | 178,916 | $0.181 | 13.4 s |
+| | **deepagents** | 2/2 | **43,696** | **$0.009** | 26.2 s |
+| T09: all 16 companies | LangGraph | 1/1 | 568,865 | $0.577 | 43.9 s |
+| | **deepagents** | 1/1 | **32,782** | **$0.009** | 29.2 s |
+
+LangGraph's 569k-token prompt on T09 only worked because Haiku 5.5 has a 1M-token context window.
+On a model with a 128k or 200k window, the same agent would have failed outright.
+
+## The two agents
+
+```mermaid
+flowchart LR
+    subgraph LG["Plain LangGraph (control)"]
+        direction TB
+        Q1[Task] --> M1[Model]
+        M1 -->|tool call| T1[Tools]
+        T1 -->|full result, kept in every later prompt| M1
+        M1 --> A1[Answer]
+    end
+    subgraph DA["deepagents (treatment)"]
+        direction TB
+        Q2[Task] --> M2[Model]
+        M2 -->|tool call| T2[Tools]
+        T2 -->|small result| M2
+        T2 -->|"result over ~80k chars"| FS[(Virtual filesystem)]
+        FS -->|preview + file path| M2
+        M2 -->|grep / read_file| FS
+        M2 -.->|task| SA[Sub-agent in a fresh context]
+        M2 --> A2[Answer]
+        PC[Prompt caching] -.- M2
+    end
+```
+
+| | Plain LangGraph (control) | deepagents (treatment) |
 |---|---|---|
-| 1 | Shared benchmark, plain LangGraph agent (the control group) | **done** |
-| 2 | deepagents agent (same model, tools, prompt) | **done** |
-| 3 | Run both, results table, traces, honest analysis | tooling **done**, runs and write-up pending |
+| Model, tools, prompt, step limit | identical | identical |
+| Loop | explicit `StateGraph`: model, tools, repeat | `create_deep_agent` defaults |
 
-Results are generated into `results/RESULTS.md` by `make report`. The write-up below is added after both agents have been run.
+The deepagents agent is `create_deep_agent(model, tools, system_prompt)` with one addition: in the
+installed version (0.7.44) the planning tool (`write_todos`) is not enabled by default, so it is
+added through LangChain's `TodoListMiddleware`. Everything else is library defaults.
+
+### What the harness adds, and what the runs showed
+
+Checked against the installed deepagents 0.7.44 code. A plain LangGraph agent has none of these
+unless you write them yourself.
+
+| Harness feature | What it does | Result |
+|---|---|---|
+| Eviction of large tool results | A result over about 20,000 tokens (about 80,000 characters) is saved to a file; only a short preview stays in the prompt | **Shown.** Peak prompt 4-17× smaller at 16,000 words, same accuracy. Mechanism also tested without an API in `tests/test_eviction.py` |
+| Virtual filesystem | `ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep` as working memory outside the prompt | **Shown.** Used to search the saved reports (36 `grep`, 8 `read_file` calls on T01 and T06) |
+| Anthropic prompt caching | Marks the repeated part of the prompt as cacheable on Claude models | **Shown.** 82-87% of deepagents' prompt tokens were read from cache |
+| Sub-agents (`task`) | Runs a piece of work in a fresh context; only its result comes back | **Not used.** Zero `task` calls, even with a prompt that invited delegation |
+| Planning (`write_todos`) | A todo list the agent can keep and update | **Not used** in any run |
+| Summarization | Compacts long histories near the context limit | **Not triggered.** It starts near the model's 1M-token window |
+| Robustness helpers | Repairs dangling tool calls, handles refusals and unsupported content | Not benchmarked |
+| Opt-in: human approval, file permissions, skills, memory files | Governance and reuse | Not used |
+
+## Results
+
+### Where the benefit starts
+
+![Peak prompt size by report length for task T06](results/scaling.png)
+
+Same task (T06, six reports), same model, longer reports. Up to 8,000 words per report the two
+agents behave almost the same; deepagents is slightly larger because of its own instructions.
+At 16,000 words each report crosses the eviction limit. LangGraph's prompt keeps growing (179k
+tokens, past Haiku's 100k price step), while deepagents' drops to 44k. Full table:
+[`results/SCALING.md`](results/SCALING.md).
+
+### All experiments
+
+| Experiment | Reports | Tasks | Accuracy | Peak prompt (LangGraph / deepagents) | Report |
+|---|---|---|---|---|---|
+| Main | 3,000 words | all 16 | 16/16 vs 16/16 | 81,819 / 87,178 (mean) | [`results/RESULTS.md`](results/RESULTS.md) |
+| Probe | 4,000 words | T14 | pass vs pass | similar (289k / 310k total tokens) | `results/long/` |
+| Probe | 8,000 words | T06 | pass vs pass | 90,229 / 97,533 | `results/huge/` |
+| Realistic size | 16,000 words | T01, T06 (×2) | 4/4 vs 4/4 | 107,780 / 25,886 (mean) | [`results/realistic/RESULTS.md`](results/realistic/RESULTS.md) |
+| Realistic, all companies | 16,000 words | T09 | 1/1 vs 1/1 | 568,865 / 32,782 | [`results/realistic_all/RESULTS.md`](results/realistic_all/RESULTS.md) |
+| Delegation check | 3,000 words | T14 | deepagents pass | — / 113,035, no `task` calls | `results/delegation/` |
+
+### What the harness costs
+
+- **More model calls.** deepagents searches the saved reports in small steps, so it made 8.2
+  calls per run against LangGraph's 3.8 on the realistic tasks.
+- **Latency varies.** On T06 deepagents was about twice as slow (26.2 s against 13.4 s), because
+  it made many small search calls. On T09 it was faster (29.2 s against 43.9 s), because
+  LangGraph's prompts were very large.
+- **Overhead on small inputs.** On the main run deepagents used about 10% more tokens, because its
+  own instructions add about 5,000 tokens to every call.
+
+### Conclusion
+
+The deepagents harness did not make Haiku 5.5 more accurate on any task: a strong long-context
+model gets the answer with either agent. Its benefit is **context management**. When tool results
+are large, deepagents moves them out of the prompt and searches them, and caches the rest of the
+prompt. Peak context stayed nearly flat as the work grew, and cost fell by one to two orders of
+magnitude. That is the difference between a task that runs cheaply, one that runs expensively,
+and (on a smaller-window model) one that does not run at all. On small inputs the harness only
+adds overhead, so the plain agent is the better choice there.
+
+### How the study developed
+
+- The main run tied, and the tool counts showed why: deepagents never used its own tools. The
+  question then became which conditions make them matter.
+- The 4,000- and 8,000-word probes also tied. Their reports (about 24k and 48k characters) were
+  still below the eviction limit, which is 20,000 *tokens* (about 80,000 characters), not
+  characters.
+- At 16,000 words (about 97,000 characters per report) eviction took effect, and the gap appeared.
+- `results/realistic_first/` holds the first T06 pair at 16,000 words, run before cache tokens
+  were recorded. It shows the same pattern (179k against 43.5k tokens peak).
+- `results/realistic/deepagents.jsonl` contains four runs that failed with `temperature is
+  deprecated for this model`, from before the fix that stopped sending a temperature to Haiku
+  5.5. The API rejected them before any tokens were used. The report excludes them and they were
+  re-run.
 
 ## Quick start
 
@@ -32,53 +153,25 @@ make run-deepagents           # deepagents agent -> results/deepagents.jsonl
 make report                   # comparison tables -> results/RESULTS.md
 ```
 
-**Fair comparison:** run both agents with the same model and the same `--repeats`. Delete old
-files in `results/` first, because `--resume` and `report` use whatever is saved there. `report`
-warns if the files mix models.
+**Fair comparison:** run both agents with the same model and the same `--repeats`. `report` warns
+if the files mix models, and compares only tasks that both agents completed.
 
-Useful options: `agentbench run --agent langgraph --task T03 --repeats 3 --resume`.
-`--resume` skips runs already saved, so a run cut short by an API quota can be continued.
-
-**Free-tier API limits:** set `AGENTBENCH_REQUESTS_PER_SECOND=0.15` in `.env` to stay under about 9
-requests a minute. Throttling adds waiting time, so use `0` on a paid key when comparing latency.
+`--resume` skips runs already saved, so a run cut short by an API error can be continued. Runs that
+failed with a provider error are retried; real agent failures are kept.
 
 **Switching model provider:** the model is one config string, `AGENTBENCH_LLM_MODEL`, for example
 `openai:gpt-4.1` after `pip install -e ".[openai]"` and setting `OPENAI_API_KEY`. No code changes.
-
-## The two agents
-
-| | Plain LangGraph (control) | deepagents (treatment) |
-|---|---|---|
-| Model, tools, prompt, step limit | identical | identical |
-| Loop | explicit `StateGraph`: model, tools, repeat | `create_deep_agent` defaults |
-
-The deepagents agent is `create_deep_agent(model, tools, system_prompt)` with one addition: in the
-installed version (0.7.44) the planning tool (`write_todos`) is not enabled by default, so it is
-added through LangChain's `TodoListMiddleware`. Everything else is library defaults.
-
-### What the harness adds, and what this repo tests
-
-Checked against the installed deepagents 0.7.44 code. A plain LangGraph agent has none of these
-unless you write them yourself.
-
-| Harness feature | What it does | How it is tested here |
-|---|---|---|
-| Virtual filesystem | `ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep` as working memory outside the prompt | Realistic-size runs; tool-use table shows whether it was used |
-| Eviction of large tool results | A result over about 20,000 tokens (about 80,000 characters) is saved to a file; only a short preview stays in the prompt | Realistic-size runs and the scaling view; `tests/test_eviction.py` checks the mechanism without an API |
-| Anthropic prompt caching | Marks the repeated part of the prompt as cacheable on Claude models | Cached tokens and estimated cost are recorded per call and shown in the report |
-| Sub-agents (`task`) | Runs a piece of work in a fresh context; only its result comes back | Optional delegation run (`AGENTBENCH_DELEGATION_HINT=true`) |
-| Planning (`write_todos`) | A todo list the agent can keep and update | Available on every deepagents run; the tool-use table shows whether the model used it |
-| Summarization | Compacts long histories near the context limit and saves the removed part | Not triggered: it starts near the model's 1M-token window. Covered by the smaller-window projection in the scaling view |
-| Robustness helpers | Repairs dangling tool calls, handles refusals and unsupported content | Not benchmarked |
-| Opt-in: human approval, file permissions, skills, memory files | Governance and reuse | Not used |
+For free API tiers, `AGENTBENCH_REQUESTS_PER_SECOND=0.15` throttles requests (compare latency only
+between runs with the same throttle).
 
 ## The benchmark
 
 **Corpus.** 16 fictional companies in 3 sectors (6 Healthcare, 5 Energy, 5 Logistics). Each has a
-long markdown annual report (length set by `AGENTBENCH_DOC_WORDS`; the main run used 3,000
-words, about 17,500 characters) with the real facts in fixed places: a "Financial
-highlights" table, the CEO line and the headcount sentence. The rest is filler with look-alike
-numbers and the names of other executives (CFO, COO, CTO), so skimming or guessing fails.
+long markdown annual report (length set by `AGENTBENCH_DOC_WORDS`) with the real facts in fixed
+places: a "Financial highlights" table, the CEO line and the headcount sentence. The rest is filler
+with look-alike numbers and the names of other executives (CFO, COO, CTO), so skimming or guessing
+fails. At 16,000 words the facts sit in the middle of the report, outside the preview deepagents
+keeps, so it can only answer by searching the saved file.
 
 **Tools** (identical for every agent): `list_documents`, `search_documents` (keyword),
 `read_document` (full report) and `calculate` (safe arithmetic).
@@ -104,22 +197,23 @@ Token usage is also saved per call, so the report can estimate cost call by call
 Claude Haiku 5.5, which bills a whole call at five times the rate when its prompt is over 100,000
 tokens. Prices are settings (`AGENTBENCH_PRICE_*`), not code.
 
-## Experiments
-
-| Run | Reports | Tasks | Purpose |
-|---|---|---|---|
-| Main | 3,000 words | all 16 | Broad comparison across task types |
-| Realistic size | 16,000 words (about 97,000 characters, above the eviction limit) | T01, T06 | The case the harness is built for: tool results too large to keep in the prompt |
-| Scaling | 3,000, 8,000, 16,000 words | T06 | How peak prompt and cost grow with report length |
-| Delegation (optional) | 8,000 words | T14 | Whether sub-agents keep the main agent's context small |
+## Reproducing the experiments
 
 ```bash
+# Main run: 3,000-word reports (AGENTBENCH_DOC_WORDS=3000 in .env)
+make corpus && make run-langgraph && make run-deepagents && make report
+
 # Realistic size (same terminal for every command, so the corpus setting holds)
 export AGENTBENCH_DOC_WORDS=16000 AGENTBENCH_CORPUS_DIR=data/corpus_realistic
 agentbench corpus
 agentbench run --agent deepagents --task T01 --task T06 --repeats 2 --out results/realistic/deepagents.jsonl --resume
 agentbench run --agent langgraph  --task T01 --task T06 --repeats 2 --out results/realistic/langgraph.jsonl --resume
 agentbench report results/realistic/*.jsonl --out results/realistic/RESULTS.md
+
+# Realistic size, all companies
+agentbench run --agent deepagents --task T09 --out results/realistic_all/deepagents.jsonl
+agentbench run --agent langgraph  --task T09 --out results/realistic_all/langgraph.jsonl
+agentbench report results/realistic_all/*.jsonl --out results/realistic_all/RESULTS.md
 
 # Scaling view for one task across report lengths (table, plus a chart with the plot extra)
 agentbench scaling --task T06 \
@@ -129,9 +223,10 @@ agentbench scaling --task T06 \
   --out results/SCALING.md --plot results/scaling.png
 ```
 
-The delegation run adds one line to the shared system prompt (see `prompts.py`). Both agents
-would get it, but only deepagents has a tool that can act on it, so only deepagents is run.
-Results go to their own folder so they never mix with runs that used the default prompt.
+**Delegation check.** `AGENTBENCH_DELEGATION_HINT=true` adds one line to the shared system prompt
+inviting the agent to delegate independent parts (see `prompts.py`). Both agents would get the
+same prompt, but only deepagents has a tool that can act on it. Results go to their own folder, so
+they never mix with runs that used the default prompt.
 
 ## Design decisions and reasons
 
@@ -140,22 +235,25 @@ Results go to their own folder so they never mix with runs that used the default
 | Synthetic corpus, computed answers | Answers are exact, so no LLM judge is needed. The model cannot know them from training, and anyone can regenerate the same data from the seed. |
 | Explicit `StateGraph` for the baseline | It shows exactly what a plain agent is (model node, tool node, loop) and stays stable across library versions. It has no planning, no filesystem and no sub-agents, which makes it a clean control. |
 | Same LLM, tools, prompt, step limit | A fair comparison changes one thing: the harness. |
+| Report length as a setting | The harness features only switch on above certain sizes, so length is the variable that shows where the benefit starts. |
+| Peak prompt and per-call cost as metrics | Accuracy tied everywhere. Context size and cost are where the harness differs, and Haiku 5.5 prices each call by its prompt size. |
 | `calculate` tool | LLMs are unreliable at arithmetic. Without it, both agents would fail on maths instead of on harness differences. |
 | Callbacks for metrics | Sub-agent LLM calls do not appear in the parent's message list, so counting messages would undercount deepagents. |
 | Failures are recorded, not raised | One quota error or step-limit hit must not lose the rest of the run. Results are written after each task. |
-| LLM as a config string | The assignment asks for a model-agnostic setup. |
-| Tests use a scripted fake model | The agent loop, scoring, metrics and resume logic are tested without an API key. |
+| LLM as a config string | The setup stays model-agnostic. |
+| Tests use a scripted fake model | The agent loop, scoring, metrics, eviction and resume logic are tested without an API key. |
 
-## Known limits (stated up front)
+## Known limits
 
+- One model (Claude Haiku 5.5). A model with a smaller context window would likely make the plain
+  agent fail on the larger tasks, but that was not run.
+- Few runs per task (one or two at realistic size). The gaps are large and consistent, but this is
+  an indicative result, not a statistical proof. Haiku 5.5 does not accept a temperature setting,
+  so runs are not deterministic.
 - The corpus is synthetic. Real annual reports (10-K filings) often run past 300,000 characters,
-  so even the 16,000-word setting is modest. The report length is configurable
-  (`AGENTBENCH_DOC_WORDS`).
-- Claude Haiku 5.5 does not accept a temperature setting, so runs are not deterministic. Repeats
-  are used to show consistency.
-- Cost is an estimate from recorded token counts and the configured prices, not a bill.
-- Ten tasks and a few repeats give an indicative result, not a statistical proof. Results from one
-  model do not transfer automatically to another.
+  so even the 16,000-word setting is modest.
+- Cost is an estimate from recorded token counts and the configured prices, not a bill. The main
+  run was made before per-call usage was recorded, so its cost shows as n/a.
 - A "contains" check cannot detect extra wrong names in an answer. The count checks in T08 and T10
   partly cover this.
 
@@ -177,4 +275,5 @@ src/agentbench/
   report.py        results tables, paired comparison, tool-call traces
   cli.py           agentbench corpus | tasks | run | report | scaling
 tests/             58 tests
+results/           raw runs (.jsonl) and generated reports, one folder per experiment
 ```
