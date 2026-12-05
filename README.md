@@ -9,17 +9,22 @@ code against a synthetic corpus with known facts.
 
 ## Summary
 
-- **Small inputs: no benefit.** On 16 tasks with 3,000-word reports both agents scored 100%, and
-  deepagents used about 10% more tokens because of its larger system prompt. None of its
-  distinctive tools were used.
-- **Realistic inputs: a large benefit.** Once a single report is bigger than deepagents' eviction
-  limit (about 80,000 characters), deepagents saves it to its filesystem and searches it instead
-  of carrying it in the prompt. At the same 100% accuracy, its peak prompt was **4× smaller on
-  one sector and 17× smaller across all 16 companies**, and its estimated cost **20× and 66×
-  lower**.
-- **Not every feature helped.** Haiku 5.5 never used sub-agents (even when the prompt invited
-  delegation) or the planning tool. deepagents also makes more model calls and is slower on
-  medium tasks.
+**Yes, the deepagents harness is measurably beneficial, through context management, once the
+work involves realistically large documents.** Each report over about 80,000 characters is saved to
+deepagents' virtual filesystem and searched with `grep` and `read_file`, instead of being carried
+in every prompt as the plain LangGraph agent does. At the same 100% accuracy:
+
+- **Context:** peak prompt **4× smaller on one sector (6 reports) and 17× smaller across all 16
+  companies** (33k against 569k tokens).
+- **Cost:** estimated **20× and 66× lower**, helped by prompt caching (82-87% of deepagents'
+  prompt tokens were read from cache).
+- **Headroom:** the plain agent needed a 569k-token prompt on the all-companies task. It only ran
+  because Claude Haiku 5.5 has a 1M-token window; on a 128k or 200k model it would have failed
+  outright. deepagents never exceeded 44k.
+
+The benefit grows with the size of the work: none at 3,000 and 8,000 words per report, clear at
+16,000. On small inputs the harness only adds overhead (about 10% more tokens), and Haiku 5.5 did
+not use sub-agents or the planning tool.
 
 | Task (16,000-word reports) | Agent | Passed | Peak prompt (tokens) | Est. cost per run | Latency |
 |---|---|---|---|---|---|
@@ -98,11 +103,11 @@ tokens, past Haiku's 100k price step), while deepagents' drops to 44k. Full tabl
 | Experiment | Reports | Tasks | Accuracy | Peak prompt (LangGraph / deepagents) | Report |
 |---|---|---|---|---|---|
 | Main | 3,000 words | all 16 | 16/16 vs 16/16 | 81,819 / 87,178 (mean) | [`results/RESULTS.md`](results/RESULTS.md) |
-| Probe | 4,000 words | T14 | pass vs pass | similar (289k / 310k total tokens) | `results/long/` |
-| Probe | 8,000 words | T06 | pass vs pass | 90,229 / 97,533 | `results/huge/` |
+| Probe | 4,000 words | T14 | pass vs pass | similar (289k / 310k total tokens) | [`results/long/RESULTS.md`](results/long/RESULTS.md) |
+| Probe | 8,000 words | T06 | pass vs pass | 90,229 / 97,533 | [`results/huge/RESULTS.md`](results/huge/RESULTS.md) |
 | Realistic size | 16,000 words | T01, T06 (×2) | 4/4 vs 4/4 | 107,780 / 25,886 (mean) | [`results/realistic/RESULTS.md`](results/realistic/RESULTS.md) |
 | Realistic, all companies | 16,000 words | T09 | 1/1 vs 1/1 | 568,865 / 32,782 | [`results/realistic_all/RESULTS.md`](results/realistic_all/RESULTS.md) |
-| Delegation check | 3,000 words | T14 | deepagents pass | — / 113,035, no `task` calls | `results/delegation/` |
+| Delegation check | 3,000 words | T14 | deepagents pass | — / 113,035, no `task` calls | [`results/delegation/RESULTS.md`](results/delegation/RESULTS.md) |
 
 ### What the harness costs
 
@@ -116,13 +121,16 @@ tokens, past Haiku's 100k price step), while deepagents' drops to 44k. Full tabl
 
 ### Conclusion
 
-The deepagents harness did not make Haiku 5.5 more accurate on any task: a strong long-context
-model gets the answer with either agent. Its benefit is **context management**. When tool results
-are large, deepagents moves them out of the prompt and searches them, and caches the rest of the
-prompt. Peak context stayed nearly flat as the work grew, and cost fell by one to two orders of
-magnitude. That is the difference between a task that runs cheaply, one that runs expensively,
-and (on a smaller-window model) one that does not run at all. On small inputs the harness only
-adds overhead, so the plain agent is the better choice there.
+**deepagents is beneficial where agent work is limited by context: many or large tool results.**
+Its eviction, filesystem and prompt caching kept the model's working context nearly flat as the
+work grew from one report to sixteen, while the plain agent's context grew with every report it
+read. In practice that means one to two orders of magnitude lower cost on Haiku 5.5, and tasks
+that stay within reach of smaller-window models where a plain loop would not fit.
+
+The benefit is specific, not universal. Accuracy tied in every experiment, because a strong
+long-context model finds the facts with either agent. On small inputs the plain agent is cheaper
+and simpler. Sub-agents and planning are available in the harness but this model did not use them,
+so their value is not shown here.
 
 ### How the study developed
 
