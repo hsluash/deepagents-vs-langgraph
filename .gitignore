@@ -7,6 +7,6 @@ __pycache__/
 *.egg-info/
 dist/
 # Generated corpus is reproducible from the seed: `make corpus`
-data/corpus/
+data/
 # Keep committed benchmark results in results/ ; ignore scratch runs
 results/scratch/
