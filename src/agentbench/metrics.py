@@ -33,10 +33,24 @@ def _cache_tokens(usage: dict[str, Any]) -> tuple[int, int]:
     return int(read), int(write)
 
 
-class RunMetrics(BaseCallbackHandler):
-    """Counts LLM calls, tool calls and tokens for one agent run."""
+class StepLimitReached(Exception):
+    """Raised when an agent asks for more model calls than the step limit allows."""
 
-    def __init__(self) -> None:
+
+class RunMetrics(BaseCallbackHandler):
+    """Counts LLM calls, tool calls and tokens for one agent run, and enforces the step limit.
+
+    The limit counts model calls (sub-agent calls included), not graph steps. deepagents adds
+    middleware nodes to its graph, so a graph-step limit would give it fewer model calls than
+    the plain agent for the same setting.
+    """
+
+    # Let StepLimitReached stop the run; LangChain swallows callback errors otherwise.
+    raise_error = True
+
+    def __init__(self, max_calls: int | None = None) -> None:
+        self.max_calls = max_calls
+        self.started_calls = 0
         self.llm_calls = 0
         self.input_tokens = 0
         self.output_tokens = 0
@@ -46,6 +60,17 @@ class RunMetrics(BaseCallbackHandler):
         self.calls: list[CallUsage] = []  # per call, so cost can be priced call by call
         self.tool_counts: Counter[str] = Counter()
         self.tool_sequence: list[str] = []  # ordered calls, for traces
+
+    def _start_call(self) -> None:
+        if self.max_calls is not None and self.started_calls >= self.max_calls:
+            raise StepLimitReached(f"step limit reached ({self.max_calls} model calls)")
+        self.started_calls += 1
+
+    def on_chat_model_start(self, serialized: Any, messages: Any, **kwargs: Any) -> None:
+        self._start_call()
+
+    def on_llm_start(self, serialized: Any, prompts: Any, **kwargs: Any) -> None:
+        self._start_call()
 
     def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         self.llm_calls += 1

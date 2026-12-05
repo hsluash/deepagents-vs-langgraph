@@ -39,3 +39,8 @@ def test_calculate(tools):
 def test_safe_eval_rejects_non_arithmetic(bad):
     with pytest.raises((ValueError, SyntaxError)):
         safe_eval(bad)
+
+
+def test_calculate_rejects_huge_powers(tools):
+    assert "exponent" in tools["calculate"].invoke({"expression": "9**9**9"})
+    assert tools["calculate"].invoke({"expression": "2**10"}) == "1024"

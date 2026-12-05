@@ -46,7 +46,7 @@ def test_step_limit_is_recorded_not_raised(corpus_dir, companies):
     result = run_task(_agent(model, corpus_dir), "langgraph", "fake", task, max_steps=3)
     assert not result.success
     assert "step limit" in (result.error or "")
-    assert result.metrics.llm_calls <= 4
+    assert result.metrics.llm_calls == 3
 
 
 def test_resume_skips_finished_runs(corpus_dir, companies, tmp_path):

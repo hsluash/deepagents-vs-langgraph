@@ -32,10 +32,18 @@ _OPS: dict[type, Callable[..., float]] = {
 }
 
 
+_MAX_EXPONENT = 100  # stops expressions like 9**9**9 from hanging the run
+
+
 def safe_eval(expression: str) -> float:
     """Evaluate plain arithmetic. Anything other than numbers and + - * / ** ( ) is rejected."""
 
     def walk(node: ast.AST) -> float:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+            exponent = walk(node.right)
+            if abs(exponent) > _MAX_EXPONENT:
+                raise ValueError(f"exponent larger than {_MAX_EXPONENT} is not allowed")
+            return walk(node.left) ** exponent
         if isinstance(node, ast.Expression):
             return walk(node.body)
         if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
@@ -103,7 +111,7 @@ def build_tools(corpus_dir: Path) -> list[BaseTool]:
         """
         try:
             return str(round(safe_eval(expression), 6))
-        except (ValueError, SyntaxError, ZeroDivisionError) as exc:
+        except (ValueError, SyntaxError, ZeroDivisionError, OverflowError) as exc:
             return f"Error: {exc}"
 
     return [list_documents, search_documents, read_document, calculate]

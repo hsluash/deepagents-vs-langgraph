@@ -1,8 +1,8 @@
 # Scaling: T06 at different report lengths
 
-Same task, same model, longer reports. Peak prompt is the largest prompt sent in one call; a window column says whether that prompt would fit a model with that context window.
+Same task, same model, longer reports. Peak prompt is the largest prompt sent in one call (averaged over runs). A window column says whether every run's peak would fit a model with that context window.
 
-| Words per report | Agent | Runs | Passed | Peak prompt (tokens) | Total tokens | Est. cost per run ($) | Fits 128k window | Fits 200k window |
+| Words per report | Agent | Runs | Passed | Mean peak prompt (tokens) | Total tokens | Est. cost per run ($) | Fits 128k window | Fits 200k window |
 |---|---|---|---|---|---|---|---|---|
 | 3,000 | langgraph | 1 | 1/1 | 36,591 | 77,077 | n/a | yes | yes |
 | 3,000 | deepagents | 1 | 1/1 | 42,075 | 98,884 | n/a | yes | yes |

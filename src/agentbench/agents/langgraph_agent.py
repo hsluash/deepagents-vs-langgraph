@@ -2,8 +2,9 @@
 
 The graph is the classic loop:  START -> agent -> (tool calls?) -> tools -> agent -> ... -> END
 
-It deliberately has NO planning tool, NO virtual filesystem and NO sub-agents. Those are the
-things the deepagents harness adds, so this is the control group of the experiment.
+It deliberately has NO planning tool, NO virtual filesystem, NO sub-agents, NO eviction of large
+tool results and NO prompt caching. Those are the things the deepagents harness adds, so this is
+the control group of the experiment. Every tool result stays in the message history.
 """
 
 from collections.abc import Sequence

@@ -1,3 +1,4 @@
+import pytest
 from langchain_core.messages import AIMessage
 
 from agentbench.agents import AGENTS
@@ -5,7 +6,7 @@ from agentbench.prompts import SYSTEM_PROMPT
 from agentbench.runner import run_task
 from agentbench.tasks import build_tasks
 from agentbench.tools import build_tools
-from tests.conftest import scripted
+from tests.conftest import looping_model, scripted
 
 USAGE = {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}
 
@@ -76,3 +77,16 @@ def test_deepagents_exposes_write_todos(corpus_dir, companies):
     result = run_task(agent, "deepagents", "fake", task, max_steps=10)
     assert result.error is None and result.success
     assert result.metrics.tools_used.get("write_todos") == 1
+
+
+@pytest.mark.parametrize("agent_name", ["langgraph", "deepagents"])
+def test_step_limit_counts_model_calls_equally(corpus_dir, companies, agent_name):
+    """Both agents stop after exactly max_steps model calls. A graph-step limit would not do
+    this: deepagents spends extra graph steps on its middleware nodes."""
+    task = build_tasks(companies)[0]
+    model = looping_model({"name": "list_documents", "args": {}})
+    agent = AGENTS[agent_name](model, build_tools(corpus_dir), SYSTEM_PROMPT)
+    result = run_task(agent, agent_name, "fake", task, max_steps=6)
+    assert result.error == "step limit reached (6 model calls)"
+    assert result.metrics.llm_calls == 6
+    assert not result.infra_error
