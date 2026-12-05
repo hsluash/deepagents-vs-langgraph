@@ -1,11 +1,12 @@
 """Turn result files into a markdown comparison. All numbers are computed, never typed."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from itertools import groupby
 from pathlib import Path
 from statistics import mean
 
+from agentbench.pricing import Pricing
 from agentbench.runner import RunResult, load_results
 
 BASELINE = "langgraph"
@@ -26,6 +27,28 @@ def _num(values: Sequence[float], digits: int = 0) -> str:
     return f"{mean(values):,.{digits}f}" if values else "n/a"
 
 
+def run_cost(r: RunResult, pricing: Pricing | None) -> float | None:
+    """Estimated US$ for one run, or None when prices or per-call usage are missing
+    (result files written before per-call usage was recorded)."""
+    if pricing is None or not r.metrics.calls:
+        return None
+    return pricing.run_cost(r.metrics.calls)
+
+
+def _cost(rs: Sequence[RunResult], pricing: Pricing | None) -> str:
+    costs = [run_cost(r, pricing) for r in rs]
+    if not costs or any(c is None for c in costs):
+        return "n/a"
+    return f"{mean(costs):.4f}"
+
+
+def _cache_share(rs: Sequence[RunResult]) -> str:
+    total = sum(r.metrics.input_tokens for r in rs)
+    if not total or not any(r.metrics.calls for r in rs):
+        return "n/a"
+    return f"{100 * sum(r.metrics.cache_read_tokens for r in rs) / total:.0f}%"
+
+
 def compress_trace(sequence: Sequence[str]) -> str:
     """['a','a','b'] -> 'a x2 -> b'. Keeps traces readable."""
     parts = []
@@ -35,11 +58,12 @@ def compress_trace(sequence: Sequence[str]) -> str:
     return " -> ".join(parts) if parts else "(no tool calls)"
 
 
-def summary_table(by_agent: dict[str, list[RunResult]]) -> str:
+def summary_table(by_agent: dict[str, list[RunResult]], pricing: Pricing | None = None) -> str:
     rows = [
         "| Agent | Runs | Success | Facts found | LLM calls | Tool calls | Total tokens "
-        "| Peak prompt (tokens) | Latency (s) | Errors |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Peak prompt (tokens) | Prompt read from cache | Est. cost per run ($) "
+        "| Latency (s) | Errors |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for agent, rs in by_agent.items():
         rows.append(
@@ -47,7 +71,8 @@ def summary_table(by_agent: dict[str, list[RunResult]]) -> str:
             f"{_pct([r.score for r in rs])} | {_num([r.metrics.llm_calls for r in rs], 1)} | "
             f"{_num([r.metrics.tool_calls for r in rs], 1)} | "
             f"{_num([r.metrics.total_tokens for r in rs])} | "
-            f"{_num([r.metrics.max_input_tokens for r in rs])} | "
+            f"{_num([r.metrics.max_input_tokens for r in rs])} | {_cache_share(rs)} | "
+            f"{_cost(rs, pricing)} | "
             f"{_num([r.metrics.latency_s for r in rs], 1)} | {sum(bool(r.error) for r in rs)} |"
         )
     return "\n".join(rows)
@@ -67,9 +92,13 @@ def category_table(by_agent: dict[str, list[RunResult]]) -> str:
     return "\n".join(rows)
 
 
-def task_table(by_agent: dict[str, list[RunResult]]) -> str:
+def task_table(by_agent: dict[str, list[RunResult]], pricing: Pricing | None = None) -> str:
     task_ids = sorted({r.task_id for rs in by_agent.values() for r in rs})
-    header = "| Task | " + " | ".join(f"{a} (pass / calls / tokens)" for a in by_agent) + " |"
+    header = (
+        "| Task | "
+        + " | ".join(f"{a} (pass / calls / tokens / peak prompt / $)" for a in by_agent)
+        + " |"
+    )
     rows = [header, "|---|" + "---|" * len(by_agent)]
     for tid in task_ids:
         cells = []
@@ -81,7 +110,9 @@ def task_table(by_agent: dict[str, list[RunResult]]) -> str:
             ok = sum(r.success for r in subset)
             calls = _num([r.metrics.llm_calls for r in subset], 1)
             tokens = _num([r.metrics.total_tokens for r in subset])
-            cells.append(f"{ok}/{len(subset)} / {calls} / {tokens}")
+            peak = _num([r.metrics.max_input_tokens for r in subset])
+            cost = _cost(subset, pricing)
+            cells.append(f"{ok}/{len(subset)} / {calls} / {tokens} / {peak} / {cost}")
         rows.append(f"| {tid} | " + " | ".join(cells) + " |")
     return "\n".join(rows)
 
@@ -125,10 +156,39 @@ def failures(by_agent: dict[str, list[RunResult]], limit: int = 12) -> str:
     return "\n".join(lines) or "No failures."
 
 
-def build_report(results: Sequence[RunResult], trace_task: str = "T09") -> str:
-    by_agent = _by_agent(results)
-    if not by_agent:
+def matched_only(by_agent: dict[str, list[RunResult]]) -> dict[str, list[RunResult]]:
+    """Keep only (task, repeat) pairs that every agent completed, so averages compare like
+    with like. Without this, an agent that skipped a hard task would look cheaper."""
+    if len(by_agent) < 2:
+        return by_agent
+    keys = [{(r.task_id, r.repeat) for r in rs} for rs in by_agent.values()]
+    shared = set.intersection(*keys)
+    return {a: [r for r in rs if (r.task_id, r.repeat) in shared] for a, rs in by_agent.items()}
+
+
+def tool_use_table(by_agent: dict[str, list[RunResult]]) -> str:
+    totals = {a: Counter() for a in by_agent}
+    for agent, rs in by_agent.items():
+        for r in rs:
+            totals[agent].update(r.metrics.tools_used)
+    names = sorted({n for c in totals.values() for n in c})
+    rows = ["| Tool | " + " | ".join(by_agent) + " |", "|---|" + "---|" * len(by_agent)]
+    rows += [f"| {n} | " + " | ".join(str(totals[a][n]) for a in by_agent) + " |" for n in names]
+    return "\n".join(rows)
+
+
+def build_report(
+    all_results: Sequence[RunResult], trace_task: str = "T09", pricing: Pricing | None = None
+) -> str:
+    results = [r for r in all_results if not r.infra_error]
+    skipped = len(all_results) - len(results)
+    everything = _by_agent(results)
+    if not everything:
         return "No results yet.\n"
+    by_agent = matched_only(everything)
+    unmatched = sum(len(rs) for rs in everything.values()) - sum(
+        len(rs) for rs in by_agent.values()
+    )
     models = sorted({r.model for r in results})
     sections = [
         "# Results: plain LangGraph vs deepagents",
@@ -142,29 +202,53 @@ def build_report(results: Sequence[RunResult], trace_task: str = "T09") -> str:
         ),
         f"Generated from the saved run files. Model(s): {', '.join(models)}. "
         "Averages are per run. Success means every required fact is in the answer.",
-        "## Overall\n" + summary_table(by_agent),
+        *(
+            [f"> {skipped} run(s) ended in provider errors (quota, network) and are excluded."]
+            if skipped
+            else []
+        ),
+        *(
+            [
+                f"> {unmatched} run(s) have no counterpart from the other agent (not run yet, or "
+                "failed on a provider error) and are left out of every table below, so averages "
+                "compare the same tasks."
+            ]
+            if unmatched
+            else []
+        ),
+        "## Overall (tasks both agents completed)\n" + summary_table(by_agent, pricing),
         "## Success by task group (passed / runs)\n" + category_table(by_agent),
-        "## Per task (passed / mean LLM calls / mean tokens)\n" + task_table(by_agent),
+        "## Per task (passed / mean LLM calls / mean tokens / mean peak prompt / mean cost)\n"
+        + task_table(by_agent, pricing),
     ]
+    sections.append("## Tool use (total calls)\n" + tool_use_table(by_agent))
     for other in by_agent:
         if other != BASELINE and (line := paired_summary(by_agent, other)):
             sections.append(f"## Paired comparison: {other} vs {BASELINE}\n{line}")
     if traces := example_traces(by_agent, trace_task):
         sections.append(f"## Example tool-call traces ({trace_task}, repeat 0)\n{traces}")
-    sections.append("## Failures\n" + failures(by_agent))
+    sections.append("## Failures (all runs)\n" + failures(everything))
     sections.append(
         "## How to read this\n"
         "- Few runs per task means small differences are noise. Look for large, consistent gaps.\n"
         "- Token totals count every call, including sub-agent calls.\n"
+        "- Cost is an estimate from recorded per-call usage and the prices in settings. Each "
+        "call is priced on its own prompt size, so calls above the long-prompt threshold pay "
+        "the higher rate. Older runs without per-call usage show n/a.\n"
         "- Latency includes any client-side rate limiting; compare it only if both agents ran "
         "under the same throttle."
     )
     return "\n\n".join(sections) + "\n"
 
 
-def write_report(result_files: Sequence[Path], out: Path, trace_task: str = "T09") -> str:
+def write_report(
+    result_files: Sequence[Path],
+    out: Path,
+    trace_task: str = "T09",
+    pricing: Pricing | None = None,
+) -> str:
     results = [r for f in result_files for r in load_results(f)]
-    text = build_report(results, trace_task)
+    text = build_report(results, trace_task, pricing)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, "utf-8")
     return text

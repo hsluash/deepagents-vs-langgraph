@@ -73,3 +73,48 @@ def test_old_result_lines_without_trace_still_load(tmp_path):
     assert load_results(path)[0].metrics.tool_sequence == []
     append_result(path, result)
     assert len(load_results(path)) == 2
+
+
+def test_provider_errors_are_excluded_from_report_and_retried(tmp_path):
+    from agentbench.runner import run_benchmark
+
+    bad = _result("langgraph", "T01", False)
+    bad.error = "GoogleRateLimitError: 429 RESOURCE_EXHAUSTED"
+    good = _result("langgraph", "T02", True)
+    assert bad.infra_error and not good.infra_error
+    stepped = _result("langgraph", "T03", False)
+    stepped.error = "step limit reached (40 model calls)"
+    assert not stepped.infra_error  # a genuine agent failure stays in the results
+
+    text = build_report([bad, good, stepped])
+    assert "1 run(s) ended in provider errors" in text
+    assert "| langgraph | 2 |" in text
+
+    out = tmp_path / "r.jsonl"
+    append_result(out, bad)
+    append_result(out, good)
+    ran: list[str] = []
+
+    class Stub:
+        def invoke(self, *a, **k):
+            ran.append("x")
+            return {"messages": []}
+
+    from agentbench.tasks import Task
+
+    tasks = [Task(id=i, category="lookup", prompt="p", checks=[]) for i in ("T01", "T02")]
+    run_benchmark(Stub(), "langgraph", "m", tasks, out, max_steps=2, resume=True)
+    assert len(ran) == 1  # only T01 (provider error) is retried; T02 is kept
+
+
+def test_report_compares_only_tasks_both_agents_completed():
+    results = [
+        _result("langgraph", "T01", True, tokens=1000),
+        _result("langgraph", "T10", False, tokens=400000),  # deepagents never ran this
+        _result("deepagents", "T01", True, tokens=2000),
+        _result("deepagents", "T09", True, tokens=5000),  # langgraph never ran this
+    ]
+    text = build_report(results)
+    assert "2 run(s) have no counterpart" in text
+    assert "400,000" not in text  # the unmatched expensive run must not inflate the average
+    assert "## Tool use" in text
