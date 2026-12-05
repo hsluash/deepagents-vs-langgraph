@@ -14,3 +14,13 @@ Rules:
 - Never guess or use outside knowledge. If a fact is missing, say so.
 - Money is in US$ millions. Give money with one decimal and percentages with one decimal.
 - Finish with a short final answer that states the requested values explicitly."""
+
+
+DELEGATION_HINT = """
+- When a job splits into independent parts (for example one part per report), delegate the \
+parts if your tools allow it, and combine the results."""
+
+
+def build_system_prompt(delegation_hint: bool = False) -> str:
+    """The shared prompt, optionally with the delegation line. Same text for every agent."""
+    return SYSTEM_PROMPT + (DELEGATION_HINT if delegation_hint else "")

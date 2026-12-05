@@ -1,4 +1,4 @@
-"""Command line interface: `agentbench corpus | tasks | run`."""
+"""Command line interface: `agentbench corpus | tasks | run | report | scaling`."""
 
 import argparse
 import logging
@@ -8,9 +8,11 @@ from pathlib import Path
 from agentbench.agents import AGENTS
 from agentbench.corpus import load_companies, write_corpus
 from agentbench.llm import build_llm
-from agentbench.prompts import SYSTEM_PROMPT
+from agentbench.pricing import Pricing
+from agentbench.prompts import build_system_prompt
 from agentbench.report import write_report
 from agentbench.runner import run_benchmark
+from agentbench.scaling import write_scaling
 from agentbench.settings import get_settings
 from agentbench.tasks import build_tasks, select_tasks
 from agentbench.tools import build_tools
@@ -35,7 +37,9 @@ def _cmd_tasks(args: argparse.Namespace) -> int:
 def _cmd_run(args: argparse.Namespace) -> int:
     s = get_settings()
     tasks = select_tasks(build_tasks(load_companies(s.corpus_dir)), args.task)
-    agent = AGENTS[args.agent](build_llm(s), build_tools(s.corpus_dir), SYSTEM_PROMPT)
+    agent = AGENTS[args.agent](
+        build_llm(s), build_tools(s.corpus_dir), build_system_prompt(s.delegation_hint)
+    )
     out = Path(args.out) if args.out else s.results_dir / f"{args.agent}.jsonl"
     results = run_benchmark(
         agent,
@@ -56,8 +60,16 @@ def _cmd_report(args: argparse.Namespace) -> int:
     s = get_settings()
     files = [Path(f) for f in args.files] or sorted(s.results_dir.glob("*.jsonl"))
     out = Path(args.out)
-    write_report(files, out, args.trace_task)
+    write_report(files, out, args.trace_task, Pricing.from_settings(s))
     print(f"Wrote {out} from {len(files)} result file(s)")
+    return 0
+
+
+def _cmd_scaling(args: argparse.Namespace) -> int:
+    s = get_settings()
+    plot = Path(args.plot) if args.plot else None
+    write_scaling(args.point, args.task, Path(args.out), Pricing.from_settings(s), plot)
+    print(f"Wrote {args.out}" + (f" and {plot}" if plot else ""))
     return 0
 
 
@@ -81,6 +93,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     rep.add_argument("--out", default="results/RESULTS.md")
     rep.add_argument("--trace-task", default="T09", help="task whose tool traces are shown")
     rep.set_defaults(func=_cmd_report)
+
+    sca = sub.add_parser("scaling", help="compare one task across report lengths")
+    sca.add_argument("--task", required=True, help="task id, e.g. T06")
+    sca.add_argument(
+        "--point",
+        action="append",
+        required=True,
+        help="WORDS=FILE, e.g. 16000=results/realistic/langgraph.jsonl (repeatable)",
+    )
+    sca.add_argument("--out", default="results/SCALING.md")
+    sca.add_argument("--plot", help="PNG path for the chart (needs the plot extra)")
+    sca.set_defaults(func=_cmd_scaling)
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

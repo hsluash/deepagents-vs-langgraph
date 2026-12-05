@@ -33,3 +33,14 @@ def test_partial_score_lists_failures():
 
 def test_empty_answer_fails():
     assert not score_answer("", [Check(kind="contains", text="x")]).success
+
+
+def test_row_check_needs_values_on_the_same_line():
+    check = Check(kind="row", text="Aster Health", items=["Yuki Novak"], numbers=[(8133.6, 0.15)])
+    good = "| Aster Health | Yuki Novak | Dublin | 8,133.6 |"
+    assert score_answer(good, [check]).success
+    split = "Aster Health | Yuki Novak\nDublin | 8,133.6"
+    assert not score_answer(split, [check]).success
+    wrong_number = "| Aster Health | Yuki Novak | 9,999.0 |"
+    assert not score_answer(wrong_number, [check]).success
+    assert "a line for" in check.describe()

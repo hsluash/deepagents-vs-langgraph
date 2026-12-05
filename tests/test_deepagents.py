@@ -60,3 +60,19 @@ def test_subagent_calls_are_counted_in_metrics(corpus_dir, companies):
     assert result.metrics.llm_calls == 4
     assert result.metrics.tools_used.get("task") == 1
     assert result.metrics.tools_used.get("read_document") == 1
+
+
+def test_deepagents_exposes_write_todos(corpus_dir, companies):
+    task = build_tasks(companies)[0]
+    c = companies[3]
+    model = scripted(
+        _tool_call(
+            "write_todos", {"todos": [{"content": "read report", "status": "in_progress"}]}, "1"
+        ),
+        _tool_call("read_document", {"doc_id": c.doc_id}, "2"),
+        AIMessage(content=f"CEO: {c.ceo}. HQ: {c.hq}.", usage_metadata=USAGE),
+    )
+    agent = AGENTS["deepagents"](model, build_tools(corpus_dir), SYSTEM_PROMPT)
+    result = run_task(agent, "deepagents", "fake", task, max_steps=10)
+    assert result.error is None and result.success
+    assert result.metrics.tools_used.get("write_todos") == 1

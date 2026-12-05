@@ -11,7 +11,7 @@ from agentbench.scoring import Check
 
 class Task(BaseModel):
     id: str
-    category: str  # lookup | single-sector | all-companies
+    category: str  # lookup | single-sector | all-companies | breadth | planning
     prompt: str
     checks: list[Check]
 
@@ -52,8 +52,144 @@ def _pick_veterans(companies: Sequence[Company]) -> tuple[int, int, list[Company
     raise ValueError("No threshold combination selects 2-6 companies; change the seed.")
 
 
+def _breadth_tasks(companies: Sequence[Company]) -> list[Task]:
+    """Tasks with many independent parts. Natural to split across sub-agents (for example one
+    per sector); a plain agent has to carry every report in a single context.
+    Success is strict (all facts); the 'facts found' score shows partial progress."""
+    profile_checks = [
+        Check(
+            kind="row",
+            text=c.name,
+            items=[c.ceo, c.hq],
+            numbers=[(c.founded, 0.0), (c.employees, 0.5), (c.revenue[2024], 0.15)],
+        )
+        for c in companies
+    ]
+    profile = Task(
+        id="T11",
+        category="breadth",
+        prompt="Build a markdown table with one row per company (all 16) with these columns: "
+        "company, CEO, headquarters city, year founded, employees at the end of 2024, "
+        "2024 revenue in US$ millions. Put each company on its own line.",
+        checks=profile_checks,
+    )
+
+    briefing_checks = []
+    for sector in SECTORS:
+        group = _sector(companies, sector)
+        best = max(group, key=lambda c: c.net_income[2024])
+        briefing_checks.append(
+            Check(
+                kind="row",
+                text=sector,
+                items=[best.name, best.ceo],
+                numbers=[
+                    (round(sum(c.revenue[2024] for c in group), 1), 0.3),
+                    (sum(c.employees for c in group), 0.5),
+                ],
+            )
+        )
+    briefings = Task(
+        id="T12",
+        category="breadth",
+        prompt="Write a one-line briefing for each sector (Healthcare, Energy, Logistics). Start "
+        "each line with the sector name and include: total 2024 revenue (US$ millions), total "
+        "employees at the end of 2024, the company with the highest 2024 net income, and that "
+        "company's Chief Executive Officer.",
+        checks=briefing_checks,
+    )
+
+    ranked = sorted(companies, key=_margin_pct, reverse=True)
+    ranking = Task(
+        id="T13",
+        category="breadth",
+        prompt="Rank all 16 companies by 2024 net margin (net income divided by revenue, as a "
+        "percentage), highest first. Put each company on its own line with its margin to one "
+        "decimal place.",
+        checks=[
+            Check(kind="ordered", items=[c.name for c in ranked]),
+            *[
+                Check(kind="row", text=c.name, numbers=[(round(_margin_pct(c), 1), 0.2)])
+                for c in ranked
+            ],
+        ],
+    )
+    return [profile, briefings, ranking]
+
+
+def _pick_growers(companies: Sequence[Company]) -> tuple[float, list[Company]]:
+    """Companies whose revenue rose every year and whose 2024 R&D intensity is above a threshold
+    chosen so that 3 to 6 companies qualify."""
+    growers = [c for c in companies if c.revenue[2022] < c.revenue[2023] < c.revenue[2024]]
+    for threshold in (float(t) for t in range(25, 2, -1)):
+        match = [c for c in growers if _rd_pct(c) > threshold]
+        if 3 <= len(match) <= 6:
+            return threshold, match
+    raise ValueError("No R&D threshold selects 3-6 growing companies; change the seed.")
+
+
+def _planning_tasks(companies: Sequence[Company]) -> list[Task]:
+    """Dependent multi-step questions: each step needs the result of the previous one, so the
+    agent has to plan, keep track of intermediate results and not skip a step."""
+    sector_totals = {s: sum(c.revenue[2024] for c in _sector(companies, s)) for s in SECTORS}
+    top_sector = max(sector_totals, key=sector_totals.get)
+    target = min(_sector(companies, top_sector), key=_margin_pct)
+    chain = Task(
+        id="T14",
+        category="planning",
+        prompt="Step 1: find the sector with the highest total 2024 revenue. Step 2: in that "
+        "sector, find the company with the lowest 2024 net margin (net income divided by "
+        "revenue). Step 3: for that company report its Chief Executive Officer, headquarters "
+        "city, employees at the end of 2024, and revenue growth from 2022 to 2024 as a "
+        "percentage. State the sector and company name too.",
+        checks=[
+            *_contains(top_sector, target.name, target.ceo, target.hq),
+            _number(target.employees, 0.5),
+            _number(_growth_pct(target), 0.2),
+        ],
+    )
+
+    threshold, group = _pick_growers(companies)
+    biggest = max(group, key=lambda c: c.employees)
+    filtered = Task(
+        id="T15",
+        category="planning",
+        prompt="Consider only companies whose revenue rose in both 2023 and 2024 (each year "
+        f"higher than the year before) and whose 2024 R&D intensity (R&D expense divided by "
+        f"revenue) is above {threshold:g}%. Among those, which has the most employees? Give its "
+        "name, Chief Executive Officer, 2024 net income, and say how many companies met the "
+        "conditions.",
+        checks=[
+            *_contains(biggest.name, biggest.ceo),
+            _number(biggest.net_income[2024], 0.15),
+            _number(len(group), 0.0),
+        ],
+    )
+
+    picks = [max(_sector(companies, s), key=_margin_pct) for s in SECTORS]
+    diligence = Task(
+        id="T16",
+        category="planning",
+        prompt="Prepare a due-diligence list. For each sector (Healthcare, Energy, Logistics) "
+        "pick the company with the highest 2024 net margin. Then, on one line per sector "
+        "starting with the sector name, give that company's name, Chief Executive Officer, "
+        "headquarters city, revenue growth from 2022 to 2024 (percentage) and 2024 R&D "
+        "intensity (percentage).",
+        checks=[
+            Check(
+                kind="row",
+                text=sector,
+                items=[c.name, c.ceo, c.hq],
+                numbers=[(round(_growth_pct(c), 1), 0.2), (round(_rd_pct(c), 1), 0.2)],
+            )
+            for sector, c in zip(SECTORS, picks, strict=True)
+        ],
+    )
+    return [chain, filtered, diligence]
+
+
 def build_tasks(companies: Sequence[Company]) -> list[Task]:
-    """Ten tasks from easy single lookups to questions that need every report."""
+    """Sixteen tasks: lookups, sector comparisons, whole-corpus, breadth and planning tasks."""
     health, energy, logistics = (_sector(companies, s) for s in SECTORS)
     tasks: list[Task] = []
 
@@ -170,6 +306,8 @@ def build_tasks(companies: Sequence[Company]) -> list[Task]:
             checks=[*_contains(*[c.name for c in veterans]), _number(len(veterans), 0.0)],
         )
     )
+    tasks += _breadth_tasks(companies)
+    tasks += _planning_tasks(companies)
     return tasks
 
 

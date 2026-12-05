@@ -1,7 +1,7 @@
 .PHONY: install lint format test corpus tasks run-langgraph run-deepagents report
 
 install:
-	pip install -e ".[dev]"
+	pip install -e ".[dev,anthropic,plot]"
 
 lint:
 	ruff check .
