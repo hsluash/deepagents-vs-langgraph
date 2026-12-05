@@ -10,7 +10,7 @@ from langchain_core.runnables import Runnable
 from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel
 
-from agentbench.metrics import MetricsSnapshot, RunMetrics
+from agentbench.metrics import MetricsSnapshot, RunMetrics, StepLimitReached
 from agentbench.scoring import score_answer
 from agentbench.tasks import Task
 
@@ -35,7 +35,9 @@ class RunResult(BaseModel):
         """True if the run died from a provider or tool failure (quota, network, auth).
 
         That says nothing about the agent, so such runs are retried on --resume and left out of
-        the report. Hitting the step limit is a real agent failure and is kept.
+        the report. Hitting the step limit is a real agent failure and is kept. Note: any other
+        exception also lands here, including a crash inside an agent's own code; check the
+        error text in the .jsonl file if runs are excluded.
         """
         return self.error is not None and not self.error.startswith("step limit")
 
@@ -57,15 +59,17 @@ def run_task(
     agent: Runnable, agent_name: str, model_name: str, task: Task, max_steps: int, repeat: int = 0
 ) -> RunResult:
     """Run the agent once. Failures are recorded, never raised, so one task cannot stop a run."""
-    metrics = RunMetrics()
-    # Each loop iteration is two graph steps (model, then tools), plus one for the final answer.
-    config = {"callbacks": [metrics], "recursion_limit": 2 * max_steps + 1}
+    # The step limit is enforced by counting model calls in the callback, so it is the same for
+    # both agents. The graph recursion limit is only a generous safety net: deepagents uses more
+    # graph steps per model call (middleware nodes) than the plain loop.
+    metrics = RunMetrics(max_calls=max_steps)
+    config = {"callbacks": [metrics], "recursion_limit": 10 * max_steps + 10}
     answer, error = "", None
     start = time.perf_counter()
     try:
         state = agent.invoke({"messages": [HumanMessage(task.prompt)]}, config=config)
         answer = final_text(state["messages"])
-    except GraphRecursionError:
+    except (StepLimitReached, GraphRecursionError):
         error = f"step limit reached ({max_steps} model calls)"
     except Exception as exc:  # noqa: BLE001 - record any provider or tool failure
         error = f"{type(exc).__name__}: {exc}"

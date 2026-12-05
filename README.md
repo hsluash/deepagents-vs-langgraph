@@ -14,7 +14,7 @@ work involves realistically large documents.** Each report over about 80,000 cha
 deepagents' virtual filesystem and searched with `grep` and `read_file`, instead of being carried
 in every prompt as the plain LangGraph agent does. At the same 100% accuracy:
 
-- **Context:** peak prompt **4× smaller on one sector (6 reports) and 17× smaller across all 16
+- **Context:** peak prompt **4× smaller on one sector (5 reports) and 17× smaller across all 16
   companies** (33k against 569k tokens).
 - **Cost:** estimated **20× and 66× lower**, helped by prompt caching (82-87% of deepagents'
   prompt tokens were read from cache).
@@ -28,7 +28,7 @@ not use sub-agents or the planning tool.
 
 | Task (16,000-word reports) | Agent | Passed | Peak prompt (tokens) | Est. cost per run | Latency |
 |---|---|---|---|---|---|
-| T06: one sector, 6 reports | LangGraph | 2/2 | 178,916 | $0.181 | 13.4 s |
+| T06: one sector (Logistics), 5 reports | LangGraph | 2/2 | 178,916 | $0.181 | 13.4 s |
 | | **deepagents** | 2/2 | **43,696** | **$0.009** | 26.2 s |
 | T09: all 16 companies | LangGraph | 1/1 | 568,865 | $0.577 | 43.9 s |
 | | **deepagents** | 1/1 | **32,782** | **$0.009** | 29.2 s |
@@ -78,7 +78,7 @@ unless you write them yourself.
 | Harness feature | What it does | Result |
 |---|---|---|
 | Eviction of large tool results | A result over about 20,000 tokens (about 80,000 characters) is saved to a file; only a short preview stays in the prompt | **Shown.** Peak prompt 4-17× smaller at 16,000 words, same accuracy. Mechanism also tested without an API in `tests/test_eviction.py` |
-| Virtual filesystem | `ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep` as working memory outside the prompt | **Shown.** Used to search the saved reports (36 `grep`, 8 `read_file` calls on T01 and T06) |
+| Virtual filesystem | `ls`, `read_file`, `write_file`, `edit_file`, `delete`, `glob`, `grep` as working memory outside the prompt | **Shown.** Used to search the saved reports (36 `grep`, 8 `read_file` calls on T01 and T06) |
 | Anthropic prompt caching | Marks the repeated part of the prompt as cacheable on Claude models | **Shown.** 82-87% of deepagents' prompt tokens were read from cache |
 | Sub-agents (`task`) | Runs a piece of work in a fresh context; only its result comes back | **Not used.** Zero `task` calls, even with a prompt that invited delegation |
 | Planning (`write_todos`) | A todo list the agent can keep and update | **Not used** in any run |
@@ -92,7 +92,7 @@ unless you write them yourself.
 
 ![Peak prompt size by report length for task T06](results/scaling.png)
 
-Same task (T06, six reports), same model, longer reports. Up to 8,000 words per report the two
+Same task (T06, five Logistics reports), same model, longer reports. Up to 8,000 words per report the two
 agents behave almost the same; deepagents is slightly larger because of its own instructions.
 At 16,000 words each report crosses the eviction limit. LangGraph's prompt keeps growing (179k
 tokens, past Haiku's 100k price step), while deepagents' drops to 44k. Full table:
@@ -153,7 +153,7 @@ so their value is not shown here.
 python -m venv .venv && source .venv/bin/activate
 make install                  # pip install -e ".[dev,anthropic,plot]"
 cp .env.example .env          # add ANTHROPIC_API_KEY
-make test                     # 58 tests, no API key or network needed
+make test                     # 62 tests, no API key or network needed
 make corpus                   # generate the 16 reports (deterministic)
 make tasks                    # print the 16 tasks and their expected answers
 make run-langgraph            # plain LangGraph agent -> results/langgraph.jsonl
@@ -242,7 +242,7 @@ they never mix with runs that used the default prompt.
 |---|---|
 | Synthetic corpus, computed answers | Answers are exact, so no LLM judge is needed. The model cannot know them from training, and anyone can regenerate the same data from the seed. |
 | Explicit `StateGraph` for the baseline | It shows exactly what a plain agent is (model node, tool node, loop) and stays stable across library versions. It has no planning, no filesystem and no sub-agents, which makes it a clean control. |
-| Same LLM, tools, prompt, step limit | A fair comparison changes one thing: the harness. |
+| Same LLM, tools, prompt, step limit | A fair comparison changes one thing: the harness. The step limit counts model calls (40 by default, sub-agent calls included), not graph steps, because deepagents' middleware adds graph steps per call. |
 | Report length as a setting | The harness features only switch on above certain sizes, so length is the variable that shows where the benefit starts. |
 | Peak prompt and per-call cost as metrics | Accuracy tied everywhere. Context size and cost are where the harness differs, and Haiku 5.5 prices each call by its prompt size. |
 | `calculate` tool | LLMs are unreliable at arithmetic. Without it, both agents would fail on maths instead of on harness differences. |
@@ -262,8 +262,12 @@ they never mix with runs that used the default prompt.
   so even the 16,000-word setting is modest.
 - Cost is an estimate from recorded token counts and the configured prices, not a bill. The main
   run was made before per-call usage was recorded, so its cost shows as n/a.
-- A "contains" check cannot detect extra wrong names in an answer. The count checks in T08 and T10
-  partly cover this.
+- A "contains" check cannot detect extra wrong names in an answer. The count checks in T08, T10
+  and T15 are weak too: they pass if the right number appears anywhere in the answer (for
+  example in a numbered list). Every task also checks the names, so a wrong list still fails.
+- Any error other than the step limit is treated as a provider error and left out of the report.
+  That is right for quota and network errors, but would also hide a crash inside an agent's own
+  code. None occurred: every excluded run in `results/` is a rejected `temperature` request.
 
 ## Layout
 
@@ -282,6 +286,6 @@ src/agentbench/
   runner.py        run, score, save JSONL, resume
   report.py        results tables, paired comparison, tool-call traces
   cli.py           agentbench corpus | tasks | run | report | scaling
-tests/             58 tests
+tests/             62 tests
 results/           raw runs (.jsonl) and generated reports, one folder per experiment
 ```

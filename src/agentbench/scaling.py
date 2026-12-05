@@ -48,15 +48,16 @@ def _group(points: Sequence[Point]) -> dict[tuple[int, str], list[RunResult]]:
 def scaling_table(points: Sequence[Point], pricing: Pricing | None = None) -> str:
     windows = " | ".join(f"Fits {w // 1000}k window" for w in WINDOWS)
     rows = [
-        f"| Words per report | Agent | Runs | Passed | Peak prompt (tokens) | Total tokens "
+        f"| Words per report | Agent | Runs | Passed | Mean peak prompt (tokens) | Total tokens "
         f"| Est. cost per run ($) | {windows} |",
         "|---|---|---|---|---|---|---|" + "---|" * len(WINDOWS),
     ]
     for (words, agent), rs in _group(points).items():
         peak = mean(r.metrics.max_input_tokens for r in rs)
+        largest = max(r.metrics.max_input_tokens for r in rs)  # one overflowing run is enough
         costs = [run_cost(r, pricing) for r in rs]
         cost = "n/a" if any(c is None for c in costs) else f"{mean(costs):.4f}"
-        fits = " | ".join("yes" if peak <= w else "**no**" for w in WINDOWS)
+        fits = " | ".join("yes" if largest <= w else "**no**" for w in WINDOWS)
         rows.append(
             f"| {words:,} | {agent} | {len(rs)} | {sum(r.success for r in rs)}/{len(rs)} | "
             f"{peak:,.0f} | {mean(r.metrics.total_tokens for r in rs):,.0f} | {cost} | {fits} |"
@@ -135,8 +136,10 @@ def write_scaling(
         text = (
             f"# Scaling: {task_id} at different report lengths\n\n"
             "Same task, same model, longer reports. Peak prompt is the largest prompt sent in "
-            "one call; a window column says whether that prompt would fit a model with that "
-            "context window.\n\n" + scaling_table(points, pricing) + "\n"
+            "one call (averaged over runs). A window column says whether every run's peak "
+            "would fit a model with that context window.\n\n"
+            + scaling_table(points, pricing)
+            + "\n"
         )
         if plot:
             plot_scaling(points, plot, task_id, pricing.long_threshold if pricing else 100_000)

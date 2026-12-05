@@ -60,3 +60,10 @@ def test_write_scaling_with_plot(tmp_path):
     out, png = tmp_path / "SCALING.md", tmp_path / "scaling.png"
     text = write_scaling([f"16000={lg}", f"16000={da}"], "T06", out, PRICING, png)
     assert "| 16,000 | langgraph" in text and png.stat().st_size > 0
+
+
+def test_window_columns_use_the_largest_run():
+    # Mean peak is 150k (fits 200k) but one run reached 210k, so 200k must say "no".
+    points = [(16000, _run("langgraph", 90_000)), (16000, _run("langgraph", 210_000))]
+    row = scaling_table(points, PRICING).splitlines()[2]
+    assert "150,000" in row and row.endswith("**no** | **no** |")

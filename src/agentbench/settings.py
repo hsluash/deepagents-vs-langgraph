@@ -22,7 +22,8 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None
     llm_api_key_env: str | None = None
 
-    # Agent limits: maximum LLM calls per task. Same limit for every agent.
+    # Agent limit: maximum model calls per task (sub-agent calls included). Enforced by counting
+    # calls, so it is the same for every agent.
     max_steps: int = 40
 
     # Synthetic corpus
