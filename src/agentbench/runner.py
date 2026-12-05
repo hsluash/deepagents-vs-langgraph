@@ -30,6 +30,15 @@ class RunResult(BaseModel):
     error: str | None
     metrics: MetricsSnapshot
 
+    @property
+    def infra_error(self) -> bool:
+        """True if the run died from a provider or tool failure (quota, network, auth).
+
+        That says nothing about the agent, so such runs are retried on --resume and left out of
+        the report. Hitting the step limit is a real agent failure and is kept.
+        """
+        return self.error is not None and not self.error.startswith("step limit")
+
 
 def final_text(messages: Sequence[AnyMessage]) -> str:
     """Text of the last AI message. Content may be a string or a list of content blocks."""
@@ -106,7 +115,8 @@ def run_benchmark(
     With resume=True, (task, repeat) pairs already in `out` are skipped, so a run interrupted by
     an API quota can be continued without repeating paid calls.
     """
-    done = {(r.task_id, r.repeat) for r in load_results(out)} if resume else set()
+    previous = load_results(out) if resume else []
+    done = {(r.task_id, r.repeat) for r in previous if not r.infra_error}
     results: list[RunResult] = []
     for repeat in range(repeats):
         for task in tasks:
