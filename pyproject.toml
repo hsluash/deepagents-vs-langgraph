@@ -12,7 +12,6 @@ dependencies = [
     "langgraph>=1.0",
     "langchain>=1.0",
     "langchain-core>=1.0",
-    "langchain-google-genai>=3.0",
     "deepagents>=0.7",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
@@ -22,6 +21,7 @@ dependencies = [
 # Swap the LLM provider by installing one of these and changing AGENTBENCH_LLM_MODEL.
 openai = ["langchain-openai>=1.0"]
 anthropic = ["langchain-anthropic>=1.0"]
+google = ["langchain-google-genai>=3.0"]
 dev = ["pytest>=8", "ruff>=0.6"]
 plot = ["matplotlib>=3.8"]
 

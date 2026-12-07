@@ -154,6 +154,7 @@ python -m venv .venv && source .venv/bin/activate
 make install                  # pip install -e ".[dev,anthropic,plot]"
 cp .env.example .env          # add ANTHROPIC_API_KEY
 make test                     # 62 tests, no API key or network needed
+make install-locked           # alternative: the exact versions the results were produced with
 make corpus                   # generate the 16 reports (deterministic)
 make tasks                    # print the 16 tasks and their expected answers
 make run-langgraph            # plain LangGraph agent -> results/langgraph.jsonl
@@ -286,6 +287,8 @@ src/agentbench/
   runner.py        run, score, save JSONL, resume
   report.py        results tables, paired comparison, tool-call traces
   cli.py           agentbench corpus | tasks | run | report | scaling
-tests/             62 tests
+tests/             62 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
+requirements.lock  exact versions behind the published results (deepagents 0.7.44)
+.github/workflows CI: lint, format check, tests
 results/           raw runs (.jsonl) and generated reports, one folder per experiment
 ```

@@ -47,6 +47,7 @@ def test_missing_key_variable_is_a_clear_error(monkeypatch):
 
 
 def test_real_model_object_builds_for_nim_without_network(monkeypatch):
+    pytest.importorskip("langchain_openai", reason="needs the optional openai extra")
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
     s = Settings(
         _env_file=None,
