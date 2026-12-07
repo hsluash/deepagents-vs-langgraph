@@ -16,11 +16,18 @@ in every prompt as the plain LangGraph agent does. At the same 100% accuracy:
 
 - **Context:** peak prompt **4× smaller on one sector (5 reports) and 17× smaller across all 16
   companies** (33k against 569k tokens).
-- **Cost:** estimated **20× and 66× lower**, helped by prompt caching (82-87% of deepagents'
-  prompt tokens were read from cache).
+- **Cost:** estimated **20× lower on T06 and 66× lower on T09**, helped by prompt caching (82-87% of deepagents'
+  prompt tokens were read from cache). Averaged over T01 and T06 the gap is 18×; see
+  [Where the cost gap comes from](#where-the-cost-gap-comes-from).
 - **Headroom:** the plain agent needed a 569k-token prompt on the all-companies task. It only ran
   because Claude Haiku 5.5 has a 1M-token window; on a 128k or 200k model it would have failed
   outright. deepagents never exceeded 44k.
+
+**What this does and does not show.** The plain LangGraph agent is deliberately unmanaged: its
+`read_document` tool returns a whole report, which then stays in every later prompt. So the
+comparison is deepagents' default context management against an unmanaged loop. A plain agent
+with a capped or paginated `read_document` could likely recover much of the saving. That variant
+was not run.
 
 The benefit grows with the size of the work: none at 3,000 and 8,000 words per report, clear at
 16,000. On small inputs the harness only adds overhead (about 10% more tokens), and Haiku 5.5 did
@@ -30,7 +37,7 @@ not use sub-agents or the planning tool.
 |---|---|---|---|---|---|
 | T06: one sector (Logistics), 5 reports | LangGraph | 2/2 | 178,916 | $0.181 | 13.4 s |
 | | **deepagents** | 2/2 | **43,696** | **$0.009** | 26.2 s |
-| T09: all 16 companies | LangGraph | 1/1 | 568,865 | $0.577 | 43.9 s |
+| T09: all 16 companies (one run each) | LangGraph | 1/1 | 568,865 | $0.577 | 43.9 s |
 | | **deepagents** | 1/1 | **32,782** | **$0.009** | 29.2 s |
 
 LangGraph's 569k-token prompt on T09 only worked because Haiku 5.5 has a 1M-token context window.
@@ -141,7 +148,8 @@ work grew from one report to sixteen, while the plain agent's context grew with 
 read. In practice that means one to two orders of magnitude lower cost on Haiku 5.5, and tasks
 that stay within reach of smaller-window models where a plain loop would not fit.
 
-The benefit is specific, not universal. Accuracy tied in every experiment, because a strong
+The benefit is specific, not universal, and it is a comparison with an unmanaged baseline (see
+the note in the summary and [Known limits](#known-limits)). Accuracy tied in every experiment, because a strong
 long-context model finds the facts with either agent. On small inputs the plain agent is cheaper
 and simpler. Sub-agents and planning are available in the harness but this model did not use them,
 so their value is not shown here.
@@ -268,6 +276,10 @@ they never mix with runs that used the default prompt.
 
 ## Known limits
 
+- The baseline is unmanaged by design (full reports returned into the prompt). The measured
+  gap likely overstates what the harness adds over a plain agent that caps or paginates its
+  tool output. That engineered baseline was not run.
+- The all-companies result (T09) is a single run per agent. Treat it as an illustration.
 - One model (Claude Haiku 5.5). A model with a smaller context window would likely make the plain
   agent fail on the larger tasks, but that was not run.
 - Few runs per task (one or two at realistic size). The gaps are large and consistent, but this is
