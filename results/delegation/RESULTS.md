@@ -24,6 +24,13 @@ Generated from the saved run files. Model(s): anthropic:claude-haiku-5-5. Averag
 | list_documents | 1 |
 | read_document | 16 |
 
+## Where the cost gap comes from (mean per run)
+Each column adds one pricing effect to the previous one, using the same recorded token counts.
+
+| Agent | Flat price, no cache ($) | + long-prompt price tier ($) | + prompt caching = estimate ($) |
+|---|---|---|---|
+| deepagents | 0.0314 | 0.1252 | 0.0553 |
+
 ## Example tool-call traces (T14, repeat 0)
 - **deepagents** (pass, 5 LLM calls): list_documents -> read_document x16 -> calculate x6
 

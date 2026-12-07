@@ -118,3 +118,28 @@ def test_report_compares_only_tasks_both_agents_completed():
     assert "2 run(s) have no counterpart" in text
     assert "400,000" not in text  # the unmatched expensive run must not inflate the average
     assert "## Tool use" in text
+
+
+def test_cost_breakdown_splits_price_tier_and_caching():
+    from agentbench.metrics import CallUsage
+    from agentbench.pricing import Pricing
+    from agentbench.report import cost_breakdown
+
+    pricing = Pricing(input=1.0, output=5.0, input_long=5.0, output_long=25.0, long_threshold=1000)
+    big = _result("langgraph", "T01", True)
+    big.metrics.calls = [CallUsage(input_tokens=2000, output_tokens=100, cache_read=1000)]
+    small = _result("deepagents", "T01", True)
+    small.metrics.calls = [CallUsage(input_tokens=500, output_tokens=100)]
+    table = cost_breakdown({"langgraph": [big], "deepagents": [small]}, pricing)
+    # flat 2000*1+100*5 = 2500; tiered 2000*5+100*25 = 12500 ; cached 1000*5+1000*0.5+2500
+    assert "| langgraph | 0.0025 | 0.0125 | 0.0080 |" in table
+    assert "| deepagents | 0.0010 | 0.0010 | 0.0010 |" in table
+    assert "langgraph / deepagents" in table
+
+
+def test_cost_breakdown_needs_per_call_usage():
+    from agentbench.pricing import Pricing
+    from agentbench.report import cost_breakdown
+
+    p = Pricing(input=1, output=1, input_long=1, output_long=1, long_threshold=1)
+    assert cost_breakdown({"langgraph": [_result("langgraph", "T01", True)]}, p) is None
