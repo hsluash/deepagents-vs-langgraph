@@ -177,6 +177,20 @@ def tool_use_table(by_agent: dict[str, list[RunResult]]) -> str:
     return "\n".join(rows)
 
 
+def error_table(everything: dict[str, list[RunResult]]) -> str | None:
+    """Count errored runs by kind, so it is visible what was excluded and what was kept."""
+    kinds = ("provider", "step_limit", "context_overflow", "agent")
+    counts = {a: Counter(r.kind for r in rs if r.error) for a, rs in everything.items()}
+    if not any(counts.values()):
+        return None
+    rows = [
+        "| Agent | " + " | ".join(kinds) + " |",
+        "|---|" + "---|" * len(kinds),
+    ]
+    rows += [f"| {a} | " + " | ".join(str(c[k]) for k in kinds) + " |" for a, c in counts.items()]
+    return "\n".join(rows)
+
+
 def build_report(
     all_results: Sequence[RunResult], trace_task: str = "T09", pricing: Pricing | None = None
 ) -> str:
@@ -222,6 +236,12 @@ def build_report(
         + task_table(by_agent, pricing),
     ]
     sections.append("## Tool use (total calls)\n" + tool_use_table(by_agent))
+    if errors := error_table(everything):
+        sections.append(
+            "## Errored runs by kind (all runs)\n"
+            "Only `provider` runs are excluded from the tables above; the other kinds are agent "
+            "failures and are kept.\n\n" + errors
+        )
     for other in by_agent:
         if other != BASELINE and (line := paired_summary(by_agent, other)):
             sections.append(f"## Paired comparison: {other} vs {BASELINE}\n{line}")

@@ -153,7 +153,7 @@ so their value is not shown here.
 python -m venv .venv && source .venv/bin/activate
 make install                  # pip install -e ".[dev,anthropic,plot]"
 cp .env.example .env          # add ANTHROPIC_API_KEY
-make test                     # 62 tests, no API key or network needed
+make test                     # 78 tests, no API key or network needed
 make install-locked           # alternative: the exact versions the results were produced with
 make corpus                   # generate the 16 reports (deterministic)
 make tasks                    # print the 16 tasks and their expected answers
@@ -266,9 +266,11 @@ they never mix with runs that used the default prompt.
 - A "contains" check cannot detect extra wrong names in an answer. The count checks in T08, T10
   and T15 are weak too: they pass if the right number appears anywhere in the answer (for
   example in a numbered list). Every task also checks the names, so a wrong list still fails.
-- Any error other than the step limit is treated as a provider error and left out of the report.
-  That is right for quota and network errors, but would also hide a crash inside an agent's own
-  code. None occurred: every excluded run in `results/` is a rejected `temperature` request.
+- Errors are classified (`errors.py`) as provider, step limit, context overflow or agent. Only
+  provider errors (quota, network, auth, a rejected request) are excluded and retried; the rest
+  count as failures, so a crash in an agent's own code cannot hide. Older result lines carry no
+  stored kind and are classified from their error text. Every excluded run in `results/` is a
+  rejected `temperature` request.
 
 ## Layout
 
@@ -285,9 +287,10 @@ src/agentbench/
   scaling.py       one task across report lengths: table and chart
   agents/          langgraph_agent.py (baseline), deepagents_agent.py (treatment)
   runner.py        run, score, save JSONL, resume
+  errors.py        classify errors: provider / step_limit / context_overflow / agent
   report.py        results tables, paired comparison, tool-call traces
   cli.py           agentbench corpus | tasks | run | report | scaling
-tests/             62 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
+tests/             78 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
 requirements.lock  exact versions behind the published results (deepagents 0.7.44)
 .github/workflows CI: lint, format check, tests
 results/           raw runs (.jsonl) and generated reports, one folder per experiment
