@@ -1,11 +1,17 @@
 # Agent harness comparison: plain LangGraph vs deepagents
 
+[![CI](https://github.com/hsluash/deepagents-vs-langgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/hsluash/deepagents-vs-langgraph/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
 **Question:** does the `deepagents` harness make an agent measurably better than a plain LangGraph
 tool-calling agent on multi-document research tasks? And if so, where and why?
 
 **Method:** both agents get the *same* model (Claude Haiku 5.5), the *same* tools, the *same*
 system prompt and the same step limit. Only the harness differs. Answers are scored exactly by
-code against a synthetic corpus with known facts.
+code against a synthetic corpus with known facts. A third agent, a plain LangGraph loop with
+basic context management (a paginated `read_document`), tests whether a simple hand-written fix
+gets the same benefit.
 
 ## Summary
 
@@ -23,11 +29,14 @@ in every prompt as the plain LangGraph agent does. At the same 100% accuracy:
   because Claude Haiku 5.5 has a 1M-token window; on a 128k or 200k model it would have failed
   outright. deepagents never exceeded 44k.
 
-**What this does and does not show.** The plain LangGraph agent is deliberately unmanaged: its
-`read_document` tool returns a whole report, which then stays in every later prompt. So the
-comparison is deepagents' default context management against an unmanaged loop. A plain agent
-with a capped or paginated `read_document` could likely recover much of the saving. That variant
-was not run.
+**Does a simple fix in plain LangGraph do the same?** Only partly. The plain agent is unmanaged:
+its `read_document` returns a whole report, which stays in every later prompt. A third agent,
+`langgraph_capped`, is the same loop with `read_document` returning 20,000-character pages. On
+T06 it cut the plain agent's peak prompt by about 2× and its cost by about 1.5×, but deepagents
+was still **13× cheaper** than the capped agent, with a 2× smaller peak prompt. The capped agent
+paged through the reports and kept every page in its history, so it processed more tokens in
+total than the unmanaged agent. Part of the remaining gap is prompt caching, which a plain agent
+could also enable but did not here (see [Known limits](#known-limits)).
 
 The benefit grows with the size of the work: none at 3,000 and 8,000 words per report, clear at
 16,000. On small inputs the harness only adds overhead (about 10% more tokens), and Haiku 5.5 did
@@ -36,6 +45,7 @@ not use sub-agents or the planning tool.
 | Task (16,000-word reports) | Agent | Passed | Peak prompt (tokens) | Est. cost per run | Latency |
 |---|---|---|---|---|---|
 | T06: one sector (Logistics), 5 reports | LangGraph | 2/2 | 178,916 | $0.181 | 13.4 s |
+| | LangGraph, paginated reads | 2/2 | 97,465 | $0.121 | 23.2 s |
 | | **deepagents** | 2/2 | **43,696** | **$0.009** | 26.2 s |
 | T09: all 16 companies (one run each) | LangGraph | 1/1 | 568,865 | $0.577 | 43.9 s |
 | | **deepagents** | 1/1 | **32,782** | **$0.009** | 29.2 s |
@@ -43,7 +53,7 @@ not use sub-agents or the planning tool.
 LangGraph's 569k-token prompt on T09 only worked because Haiku 5.5 has a 1M-token context window.
 On a model with a 128k or 200k window, the same agent would have failed outright.
 
-## The two agents
+## The agents
 
 ```mermaid
 flowchart LR
@@ -67,6 +77,11 @@ flowchart LR
         PC[Prompt caching] -.- M2
     end
 ```
+
+A third agent, **`langgraph_capped`** (basic context management), is the plain LangGraph loop
+above with one change: `read_document` returns one page of up to 20,000 characters (about 5,000
+tokens) and takes a `page` argument. Graph, model, prompt, other tools and step limit are the
+same. It answers the question "would a developer's simple fix do the same job?"
 
 | | Plain LangGraph (control) | deepagents (treatment) |
 |---|---|---|
@@ -113,6 +128,7 @@ tokens, past Haiku's 100k price step), while deepagents' drops to 44k. Full tabl
 | Probe | 4,000 words | T14 | pass vs pass | similar (289k / 310k total tokens) | [`results/long/RESULTS.md`](results/long/RESULTS.md) |
 | Probe | 8,000 words | T06 | pass vs pass | 90,229 / 97,533 | [`results/huge/RESULTS.md`](results/huge/RESULTS.md) |
 | Realistic size | 16,000 words | T01, T06 (×2) | 4/4 vs 4/4 | 107,780 / 25,886 (mean) | [`results/realistic/RESULTS.md`](results/realistic/RESULTS.md) |
+| Basic context management | 16,000 words | T01, T06 (×2) | 4/4 (paginated LangGraph) | 53,584 (mean; LangGraph 107,780, deepagents 25,886) | [`results/realistic_capped/RESULTS.md`](results/realistic_capped/RESULTS.md) |
 | Realistic, all companies | 16,000 words | T09 | 1/1 vs 1/1 | 568,865 / 32,782 | [`results/realistic_all/RESULTS.md`](results/realistic_all/RESULTS.md) |
 | Delegation check | 3,000 words | T14 | deepagents pass | — / 113,035, no `task` calls | [`results/delegation/RESULTS.md`](results/delegation/RESULTS.md) |
 
@@ -129,6 +145,20 @@ using the same recorded token counts (table in each `RESULTS.md`). At 16,000 wor
 
 So most of the gap is a pricing effect of how large each prompt is, not of how many tokens were
 processed. On a model without a price cliff the gap would likely be much smaller (not run).
+
+The same split for the paginated LangGraph agent against deepagents, on T06:
+
+| Step | langgraph_capped / deepagents |
+|---|---|
+| Token volume only (flat price, no cache) | 1.7x |
+| + long-prompt price tier | 4.1x |
+| + prompt caching | 13.3x |
+
+Pagination kept most of the capped agent's calls under the 100K price step, but one of its two
+T06 runs still peaked at 117,574 tokens. It also read more in total: 490k tokens per T06 run,
+against 363k for the unmanaged agent and 277k for deepagents, because every page stays in the
+history and is re-sent on each later call. On flat price it was the most expensive of the three
+on T06.
 
 ### What the harness costs
 
@@ -148,11 +178,17 @@ work grew from one report to sixteen, while the plain agent's context grew with 
 read. In practice that means one to two orders of magnitude lower cost on Haiku 5.5, and tasks
 that stay within reach of smaller-window models where a plain loop would not fit.
 
-The benefit is specific, not universal, and it is a comparison with an unmanaged baseline (see
-the note in the summary and [Known limits](#known-limits)). Accuracy tied in every experiment, because a strong
-long-context model finds the facts with either agent. On small inputs the plain agent is cheaper
-and simpler. Sub-agents and planning are available in the harness but this model did not use them,
-so their value is not shown here.
+**A basic hand-written fix does not close the gap.** Paginating `read_document` in plain
+LangGraph recovered some of the context saving (peak prompt about 2× smaller) but little of the
+cost saving (about 1.5×), because the pages still pile up in the history. What made the
+difference was keeping large results *out of* the history (eviction to a filesystem, then
+`grep` and `read_file`) plus prompt caching. A competent engineer could build those in LangGraph
+too; this study shows that deepagents provides them by default, not that they cannot be built.
+
+The benefit is specific, not universal. Accuracy tied in every experiment, because a strong
+long-context model finds the facts with any of the agents. On small inputs the plain agent is
+cheaper and simpler. Sub-agents and planning are available in the harness but this model did not
+use them, so their value is not shown here.
 
 ### How the study developed
 
@@ -162,6 +198,9 @@ so their value is not shown here.
   still below the eviction limit, which is 20,000 *tokens* (about 80,000 characters), not
   characters.
 - At 16,000 words (about 97,000 characters per report) eviction took effect, and the gap appeared.
+- The question "would a plain agent with basic context management do the same?", led
+  to the paginated `langgraph_capped` agent. It helped less than expected, which moved the
+  conclusion from "context management helps" to "keeping results out of the history helps".
 - `results/realistic_first/` holds the first T06 pair at 16,000 words, run before cache tokens
   were recorded. It shows the same pattern (179k against 43.5k tokens peak).
 - `results/realistic/deepagents.jsonl` contains four runs that failed with `temperature is
@@ -243,7 +282,8 @@ agentbench report results/realistic/*.jsonl --out results/realistic/RESULTS.md
 
 # Engineered baseline: the plain loop with a paginated read_document (about 20,000 characters
 # per call). Same tasks and repeats as above; this is the control for "would a simple output
-# cap do the same job?". Estimated cost: a few cents (the plain agent's T06 costs about $0.18).
+# cap do the same job?". Cost of these four runs: about $0.25 (the two T06
+# runs cost $0.04 and $0.20; the second crossed the 100K-token price step).
 agentbench run --agent langgraph_capped --task T01 --task T06 --repeats 2 --out results/realistic_capped/langgraph_capped.jsonl --resume
 agentbench report results/realistic/*.jsonl results/realistic_capped/*.jsonl --out results/realistic_capped/RESULTS.md
 
@@ -282,11 +322,20 @@ they never mix with runs that used the default prompt.
 
 ## Known limits
 
-- The baseline is unmanaged by design (full reports returned into the prompt). The measured
-  gap likely overstates what the harness adds over a plain agent that caps or paginates its
-  tool output. The engineered baseline exists as
-  `--agent langgraph_capped` (see Reproducing the experiments); its results are not in this
-  repo yet.
+- The main baseline is unmanaged by design (full reports returned into the prompt). The
+  `langgraph_capped` agent tests one basic fix, pagination. Other techniques a LangGraph
+  developer could add (summarisation, an external store or filesystem with search, selective
+  retrieval) were not tested, so the study does not show that deepagents beats a well-engineered
+  LangGraph agent, only that it beats an unmanaged one and a paginated one on cost and context size
+  (accuracy tied).
+- Prompt caching is a confound. deepagents enables it by default (82-87% of its prompt tokens
+  were read from cache); neither LangGraph agent used it, though a plain agent could. In the
+  T06 split above caching accounts for about 3× of the 13× gap between the capped agent and
+  deepagents; the rest comes from smaller prompts.
+- The capped runs were made after T06 gained its per-company wording, so they saw a slightly
+  different T06 prompt from the other two agents. All three agents listed every company in
+  their answers, so the extra instruction is unlikely to change how much they read, but the
+  prompts are not identical.
 - The all-companies result (T09) is a single run per agent. Treat it as an illustration.
 - One model (Claude Haiku 5.5). A model with a smaller context window would likely make the plain
   agent fail on the larger tasks, but that was not run.
@@ -332,6 +381,7 @@ src/agentbench/
   cli.py           agentbench corpus | tasks | run | report | scaling | rescore
 tests/             88 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
 requirements.lock  exact versions behind the published results (deepagents 0.7.44)
-.github/workflows CI: lint, format check, tests
+.github/workflows/ CI: lint, format check, tests
 results/           raw runs (.jsonl) and generated reports, one folder per experiment
+LICENSE            MIT
 ```
