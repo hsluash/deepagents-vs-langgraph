@@ -177,6 +177,31 @@ def tool_use_table(by_agent: dict[str, list[RunResult]]) -> str:
     return "\n".join(rows)
 
 
+def cost_breakdown(by_agent: dict[str, list[RunResult]], pricing: Pricing | None) -> str | None:
+    """Mean cost per run in three steps (flat price, + long-prompt tier, + caching), so the gap
+    between agents can be split into token volume, price tier and caching."""
+    if pricing is None:
+        return None
+    steps = {}
+    for agent, rs in by_agent.items():
+        if not rs or not all(r.metrics.calls for r in rs):
+            return None
+        per_run = [pricing.run_steps(r.metrics.calls) for r in rs]
+        steps[agent] = tuple(mean(s[i] for s in per_run) for i in range(3))
+    rows = [
+        "| Agent | Flat price, no cache ($) | + long-prompt price tier ($) "
+        "| + prompt caching = estimate ($) |",
+        "|---|---|---|---|",
+    ]
+    rows += [f"| {a} | " + " | ".join(f"{v:.4f}" for v in s) + " |" for a, s in steps.items()]
+    base = steps.get(BASELINE)
+    for agent, s in steps.items():
+        if base and agent != BASELINE and all(s):
+            ratios = " | ".join(f"{b / v:.1f}x" for b, v in zip(base, s, strict=True))
+            rows.append(f"| **{BASELINE} / {agent}** | {ratios} |")
+    return "\n".join(rows)
+
+
 def error_table(everything: dict[str, list[RunResult]]) -> str | None:
     """Count errored runs by kind, so it is visible what was excluded and what was kept."""
     kinds = ("provider", "step_limit", "context_overflow", "agent")
@@ -236,6 +261,12 @@ def build_report(
         + task_table(by_agent, pricing),
     ]
     sections.append("## Tool use (total calls)\n" + tool_use_table(by_agent))
+    if breakdown := cost_breakdown(by_agent, pricing):
+        sections.append(
+            "## Where the cost gap comes from (mean per run)\n"
+            "Each column adds one pricing effect to the previous one, using the same recorded "
+            "token counts.\n\n" + breakdown
+        )
     if errors := error_table(everything):
         sections.append(
             "## Errored runs by kind (all runs)\n"

@@ -109,6 +109,20 @@ tokens, past Haiku's 100k price step), while deepagents' drops to 44k. Full tabl
 | Realistic, all companies | 16,000 words | T09 | 1/1 vs 1/1 | 568,865 / 32,782 | [`results/realistic_all/RESULTS.md`](results/realistic_all/RESULTS.md) |
 | Delegation check | 3,000 words | T14 | deepagents pass | — / 113,035, no `task` calls | [`results/delegation/RESULTS.md`](results/delegation/RESULTS.md) |
 
+### Where the cost gap comes from
+
+The realistic-size cost gap is not one effect. `agentbench report` splits it into three steps
+using the same recorded token counts (table in each `RESULTS.md`). At 16,000 words, T01 and T06:
+
+| Step | langgraph / deepagents |
+|---|---|
+| Token volume only (flat price, no cache) | 1.2x |
+| + long-prompt price tier (calls over 100K tokens cost 5x) | 5.6x |
+| + prompt caching | 18.0x |
+
+So most of the gap is a pricing effect of how large each prompt is, not of how many tokens were
+processed. On a model without a price cliff the gap would likely be much smaller (not run).
+
 ### What the harness costs
 
 - **More model calls.** deepagents searches the saved reports in small steps, so it made 8.2
@@ -153,7 +167,7 @@ so their value is not shown here.
 python -m venv .venv && source .venv/bin/activate
 make install                  # pip install -e ".[dev,anthropic,plot]"
 cp .env.example .env          # add ANTHROPIC_API_KEY
-make test                     # 82 tests, no API key or network needed
+make test                     # 84 tests, no API key or network needed
 make install-locked           # alternative: the exact versions the results were produced with
 make corpus                   # generate the 16 reports (deterministic)
 make tasks                    # print the 16 tasks and their expected answers
@@ -293,9 +307,9 @@ src/agentbench/
   runner.py        run, score, save JSONL, resume
   errors.py        classify errors: provider / step_limit / context_overflow / agent
   rescore.py       re-score saved answers against the current checks, no model calls
-  report.py        results tables, paired comparison, tool-call traces
+  report.py        results tables, paired comparison, cost breakdown, tool-call traces
   cli.py           agentbench corpus | tasks | run | report | scaling | rescore
-tests/             82 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
+tests/             84 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
 requirements.lock  exact versions behind the published results (deepagents 0.7.44)
 .github/workflows CI: lint, format check, tests
 results/           raw runs (.jsonl) and generated reports, one folder per experiment

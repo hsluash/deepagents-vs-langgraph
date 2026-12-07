@@ -6,10 +6,19 @@ read and slightly dearer to write than ordinary input, so they are priced separa
 """
 
 from collections.abc import Iterable
+from typing import NamedTuple
 
 from pydantic import BaseModel
 
 from agentbench.metrics import CallUsage
+
+
+class CostSteps(NamedTuple):
+    """The same usage priced in three steps, to show where a cost difference comes from."""
+
+    flat: float  # every token at the base price, no cache discount
+    tiered: float  # + the higher long-prompt rate on calls above the threshold
+    actual: float  # + cache read/write pricing (the figure reported as the estimate)
 
 
 class Pricing(BaseModel):
@@ -48,3 +57,10 @@ class Pricing(BaseModel):
 
     def run_cost(self, calls: Iterable[CallUsage]) -> float:
         return sum(self.call_cost(c) for c in calls)
+
+    def run_steps(self, calls: Iterable[CallUsage]) -> CostSteps:
+        """Price one run three ways: flat, with the long-prompt tier, and with caching."""
+        calls = list(calls)
+        flat = sum(c.input_tokens * self.input + c.output_tokens * self.output for c in calls)
+        uncached = [c.model_copy(update={"cache_read": 0, "cache_write": 0}) for c in calls]
+        return CostSteps(flat / 1_000_000, self.run_cost(uncached), self.run_cost(calls))
