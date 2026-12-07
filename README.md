@@ -175,7 +175,7 @@ so their value is not shown here.
 python -m venv .venv && source .venv/bin/activate
 make install                  # pip install -e ".[dev,anthropic,plot]"
 cp .env.example .env          # add ANTHROPIC_API_KEY
-make test                     # 84 tests, no API key or network needed
+make test                     # 88 tests, no API key or network needed
 make install-locked           # alternative: the exact versions the results were produced with
 make corpus                   # generate the 16 reports (deterministic)
 make tasks                    # print the 16 tasks and their expected answers
@@ -241,6 +241,12 @@ agentbench run --agent deepagents --task T01 --task T06 --repeats 2 --out result
 agentbench run --agent langgraph  --task T01 --task T06 --repeats 2 --out results/realistic/langgraph.jsonl --resume
 agentbench report results/realistic/*.jsonl --out results/realistic/RESULTS.md
 
+# Engineered baseline: the plain loop with a paginated read_document (about 20,000 characters
+# per call). Same tasks and repeats as above; this is the control for "would a simple output
+# cap do the same job?". Estimated cost: a few cents (the plain agent's T06 costs about $0.18).
+agentbench run --agent langgraph_capped --task T01 --task T06 --repeats 2 --out results/realistic_capped/langgraph_capped.jsonl --resume
+agentbench report results/realistic/*.jsonl results/realistic_capped/*.jsonl --out results/realistic_capped/RESULTS.md
+
 # Realistic size, all companies
 agentbench run --agent deepagents --task T09 --out results/realistic_all/deepagents.jsonl
 agentbench run --agent langgraph  --task T09 --out results/realistic_all/langgraph.jsonl
@@ -278,7 +284,9 @@ they never mix with runs that used the default prompt.
 
 - The baseline is unmanaged by design (full reports returned into the prompt). The measured
   gap likely overstates what the harness adds over a plain agent that caps or paginates its
-  tool output. That engineered baseline was not run.
+  tool output. The engineered baseline exists as
+  `--agent langgraph_capped` (see Reproducing the experiments); its results are not in this
+  repo yet.
 - The all-companies result (T09) is a single run per agent. Treat it as an illustration.
 - One model (Claude Haiku 5.5). A model with a smaller context window would likely make the plain
   agent fail on the larger tasks, but that was not run.
@@ -315,13 +323,14 @@ src/agentbench/
   metrics.py       callback-based run metrics (per-call usage, cache tokens)
   pricing.py       cost estimate per call, from configured prices
   scaling.py       one task across report lengths: table and chart
-  agents/          langgraph_agent.py (baseline), deepagents_agent.py (treatment)
+  agents/          langgraph_agent.py (baseline), deepagents_agent.py (treatment),
+                   langgraph_capped.py (baseline with a paginated read_document)
   runner.py        run, score, save JSONL, resume
   errors.py        classify errors: provider / step_limit / context_overflow / agent
   rescore.py       re-score saved answers against the current checks, no model calls
   report.py        results tables, paired comparison, cost breakdown, tool-call traces
   cli.py           agentbench corpus | tasks | run | report | scaling | rescore
-tests/             84 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
+tests/             88 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
 requirements.lock  exact versions behind the published results (deepagents 0.7.44)
 .github/workflows CI: lint, format check, tests
 results/           raw runs (.jsonl) and generated reports, one folder per experiment
