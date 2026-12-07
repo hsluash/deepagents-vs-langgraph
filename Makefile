@@ -1,4 +1,4 @@
-.PHONY: install install-locked lint format test corpus tasks run-langgraph run-deepagents report
+.PHONY: install install-locked lint format test corpus tasks run-langgraph run-deepagents report rescore
 
 install:
 	pip install -e ".[dev,anthropic,plot]"
@@ -33,3 +33,7 @@ run-deepagents:
 
 report:
 	agentbench report --out results/RESULTS.md
+
+# Re-score saved answers against the current task checks (dry run; add WRITE=1 to rewrite).
+rescore:
+	agentbench rescore $(shell find results -name "*.jsonl") $(if $(WRITE),--write)

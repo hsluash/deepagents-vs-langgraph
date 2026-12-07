@@ -255,9 +255,12 @@ def build_tasks(companies: Sequence[Company]) -> list[Task]:
         Task(
             id="T06",
             category="single-sector",
-            prompt="What is the total number of employees at the end of 2024 across all "
-            "Logistics companies?",
-            checks=[_number(sum(c.employees for c in logistics), 0.5)],
+            prompt="List the number of employees at the end of 2024 for each Logistics company, "
+            "one per line, then give the total across all Logistics companies.",
+            checks=[
+                *(Check(kind="row", text=c.name, numbers=[(c.employees, 0.5)]) for c in logistics),
+                _number(sum(c.employees for c in logistics), 0.5),
+            ],
         )
     )
 
