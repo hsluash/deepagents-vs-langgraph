@@ -32,6 +32,15 @@ Generated from the saved run files. Model(s): anthropic:claude-haiku-5-5. Averag
 | read_file | 0 | 8 |
 | search_documents | 5 | 6 |
 
+## Where the cost gap comes from (mean per run)
+Each column adds one pricing effect to the previous one, using the same recorded token counts.
+
+| Agent | Flat price, no cache ($) | + long-prompt price tier ($) | + prompt caching = estimate ($) |
+|---|---|---|---|
+| langgraph | 0.0204 | 0.0926 | 0.0926 |
+| deepagents | 0.0167 | 0.0167 | 0.0051 |
+| **langgraph / deepagents** | 1.2x | 5.6x | 18.0x |
+
 ## Paired comparison: deepagents vs langgraph
 Of 4 matched (task, repeat) pairs: both succeeded 4, only deepagents succeeded 0, only langgraph succeeded 0, neither 0.
 

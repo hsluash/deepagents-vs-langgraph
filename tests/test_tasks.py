@@ -73,3 +73,16 @@ def test_planning_tasks_are_solvable_and_reject_wrong_chain(companies):
         c.text: f"{c.text}: {', '.join(c.items)} {c.numbers[0][0]} {c.numbers[1][0]}" for c in t16
     }
     assert score_answer("\n".join(line.values()), t16).success
+
+
+def test_t06_needs_every_logistics_headcount_not_just_the_total(companies):
+    from agentbench.scoring import score_answer
+
+    task = next(t for t in build_tasks(companies) if t.id == "T06")
+    logistics = [c for c in companies if c.sector == "Logistics"]
+    total = sum(c.employees for c in logistics)
+    rows = [f"- {c.name}: {c.employees:,}" for c in logistics]
+    assert score_answer("\n".join(rows) + f"\nTotal: {total:,}", task.checks).success
+    assert not score_answer(f"Total: {total:,}", task.checks).success  # total alone fails
+    wrong = rows[:-1] + [f"- {logistics[-1].name}: {logistics[-1].employees + 50:,}"]
+    assert not score_answer("\n".join(wrong) + f"\nTotal: {total:,}", task.checks).success

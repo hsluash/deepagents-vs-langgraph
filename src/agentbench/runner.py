@@ -7,10 +7,10 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.runnables import Runnable
-from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel
 
-from agentbench.metrics import MetricsSnapshot, RunMetrics, StepLimitReached
+from agentbench.errors import ErrorKind, classify_exception, classify_text
+from agentbench.metrics import MetricsSnapshot, RunMetrics
 from agentbench.scoring import score_answer
 from agentbench.tasks import Task
 
@@ -29,17 +29,23 @@ class RunResult(BaseModel):
     answer: str
     error: str | None
     metrics: MetricsSnapshot
+    error_kind: ErrorKind | None = None  # absent in older files; see `kind`
+
+    @property
+    def kind(self) -> ErrorKind | None:
+        """Why the run errored. Older result lines have no stored kind, so it is derived from
+        the error text."""
+        return self.error_kind or classify_text(self.error)
 
     @property
     def infra_error(self) -> bool:
-        """True if the run died from a provider or tool failure (quota, network, auth).
+        """True only for provider failures (quota, network, auth, rejected request).
 
-        That says nothing about the agent, so such runs are retried on --resume and left out of
-        the report. Hitting the step limit is a real agent failure and is kept. Note: any other
-        exception also lands here, including a crash inside an agent's own code; check the
-        error text in the .jsonl file if runs are excluded.
+        Those say nothing about the agent, so such runs are retried on --resume and left out of
+        the report. Step-limit hits, context overflows and crashes in an agent's own code are
+        real failures and stay in the results.
         """
-        return self.error is not None and not self.error.startswith("step limit")
+        return self.kind == "provider"
 
 
 def final_text(messages: Sequence[AnyMessage]) -> str:
@@ -64,15 +70,17 @@ def run_task(
     # graph steps per model call (middleware nodes) than the plain loop.
     metrics = RunMetrics(max_calls=max_steps)
     config = {"callbacks": [metrics], "recursion_limit": 10 * max_steps + 10}
-    answer, error = "", None
+    answer, error, kind = "", None, None
     start = time.perf_counter()
     try:
         state = agent.invoke({"messages": [HumanMessage(task.prompt)]}, config=config)
         answer = final_text(state["messages"])
-    except (StepLimitReached, GraphRecursionError):
-        error = f"step limit reached ({max_steps} model calls)"
     except Exception as exc:  # noqa: BLE001 - record any provider or tool failure
-        error = f"{type(exc).__name__}: {exc}"
+        kind = classify_exception(exc)
+        if kind == "step_limit":
+            error = f"step limit reached ({max_steps} model calls)"
+        else:
+            error = f"{type(exc).__name__}: {exc}"
     latency = time.perf_counter() - start
 
     score = score_answer(answer, task.checks)
@@ -87,6 +95,7 @@ def run_task(
         failed_checks=score.failed,
         answer=answer,
         error=error,
+        error_kind=kind,
         metrics=metrics.snapshot(latency),
     )
 
