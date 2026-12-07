@@ -1,4 +1,4 @@
-"""Command line interface: `agentbench corpus | tasks | run | report | scaling`."""
+"""Command line interface: `agentbench corpus | tasks | run | report | scaling | rescore`."""
 
 import argparse
 import logging
@@ -11,6 +11,7 @@ from agentbench.llm import build_llm
 from agentbench.pricing import Pricing
 from agentbench.prompts import build_system_prompt
 from agentbench.report import write_report
+from agentbench.rescore import rescore_file
 from agentbench.runner import run_benchmark
 from agentbench.scaling import write_scaling
 from agentbench.settings import get_settings
@@ -73,6 +74,22 @@ def _cmd_scaling(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_rescore(args: argparse.Namespace) -> int:
+    s = get_settings()
+    corpus = Path(args.corpus) if args.corpus else s.corpus_dir
+    tasks = build_tasks(load_companies(corpus))
+    total = 0
+    for f in map(Path, args.files):
+        changes = rescore_file(f, tasks, write=args.write)
+        total += len(changes)
+        for c in changes:
+            outcome = "now passes" if c.after else "now FAILS"
+            print(f"{f}: {c.agent} {c.task_id} repeat {c.repeat} {outcome} {c.failed}")
+    verb = "Updated" if args.write else "Would change (dry run, use --write)"
+    print(f"{verb}: {total} run(s) across {len(args.files)} file(s)")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agentbench", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -105,6 +122,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     sca.add_argument("--out", default="results/SCALING.md")
     sca.add_argument("--plot", help="PNG path for the chart (needs the plot extra)")
     sca.set_defaults(func=_cmd_scaling)
+
+    res = sub.add_parser("rescore", help="re-score saved answers against the current checks")
+    res.add_argument("files", nargs="+", help="JSONL result files")
+    res.add_argument("--corpus", help="corpus directory the runs used (default: settings)")
+    res.add_argument("--write", action="store_true", help="rewrite the files (default: dry run)")
+    res.set_defaults(func=_cmd_rescore)
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

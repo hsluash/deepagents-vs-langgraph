@@ -153,7 +153,7 @@ so their value is not shown here.
 python -m venv .venv && source .venv/bin/activate
 make install                  # pip install -e ".[dev,anthropic,plot]"
 cp .env.example .env          # add ANTHROPIC_API_KEY
-make test                     # 78 tests, no API key or network needed
+make test                     # 82 tests, no API key or network needed
 make install-locked           # alternative: the exact versions the results were produced with
 make corpus                   # generate the 16 reports (deterministic)
 make tasks                    # print the 16 tasks and their expected answers
@@ -266,6 +266,10 @@ they never mix with runs that used the default prompt.
 - A "contains" check cannot detect extra wrong names in an answer. The count checks in T08, T10
   and T15 are weak too: they pass if the right number appears anywhere in the answer (for
   example in a numbered list). Every task also checks the names, so a wrong list still fails.
+- T06 now asks for a per-company list and checks every headcount as well as the total, so a
+  right total from wrong parts fails. The saved runs used the earlier total-only wording. Their
+  answers were re-scored offline with `agentbench rescore` and all still pass, because every
+  answer listed the companies anyway.
 - Errors are classified (`errors.py`) as provider, step limit, context overflow or agent. Only
   provider errors (quota, network, auth, a rejected request) are excluded and retried; the rest
   count as failures, so a crash in an agent's own code cannot hide. Older result lines carry no
@@ -288,9 +292,10 @@ src/agentbench/
   agents/          langgraph_agent.py (baseline), deepagents_agent.py (treatment)
   runner.py        run, score, save JSONL, resume
   errors.py        classify errors: provider / step_limit / context_overflow / agent
+  rescore.py       re-score saved answers against the current checks, no model calls
   report.py        results tables, paired comparison, tool-call traces
-  cli.py           agentbench corpus | tasks | run | report | scaling
-tests/             78 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
+  cli.py           agentbench corpus | tasks | run | report | scaling | rescore
+tests/             82 tests (CI runs them on Python 3.11 and 3.12, plus once from the lock file)
 requirements.lock  exact versions behind the published results (deepagents 0.7.44)
 .github/workflows CI: lint, format check, tests
 results/           raw runs (.jsonl) and generated reports, one folder per experiment
